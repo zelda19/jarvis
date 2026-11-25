@@ -1,0 +1,4 @@
+[voice]
+enabled = false
+# Optional Piper model; relative paths are based on the config file's directory.
+# piper_model = "models/en_GB-alan-medium.onnx"
