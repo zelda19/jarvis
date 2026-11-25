@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Jarvis login greeting
+Exec=/usr/bin/systemctl --user start --no-block jarvis-login.service
+Terminal=false

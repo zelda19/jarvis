@@ -33,7 +33,7 @@ class CliConfigTests(unittest.TestCase):
                 main(["--help"])
         self.assertEqual(exit_info.exception.code, 0)
         load.assert_not_called()
-        for command in ("status", "health", "briefing"):
+        for command in ("status", "health", "briefing", "announce", "mute", "unmute"):
             self.assertIn(command, output.getvalue())
 
     def test_routes_every_command_with_default_settings(self) -> None:
@@ -82,7 +82,15 @@ class CliConfigTests(unittest.TestCase):
             ('[voice]\nenabled = "yes"', "voice.enabled must be true or false"),
             ('[voice]\npiper_model = " "', "voice.piper_model must be a non-empty file path"),
             ("[voice]\nenabeld = true", "only accepts enabled and piper_model"),
-            ("[unsupported]", "only the [voice] section is supported"),
+            ("[unsupported]", "only [voice], [announcements], and [schedule]"),
+            ("announcements = true", "[announcements] must be a table"),
+            ('[announcements]\nenabled = "yes"', "enabled must be true or false"),
+            ('[announcements]\nquiet_start = "22:00"', "must both be quoted HH:MM"),
+            ('[announcements]\nquiet_start = "24:00"\nquiet_end = "07:00"', "must both be quoted HH:MM"),
+            ('[announcements]\nquiet_start = "07:00"\nquiet_end = "07:00"', "must differ"),
+            ("[announcements.cooldowns]\nbriefing = true", "integer seconds"),
+            ("[announcements.cooldowns]\nbriefing = 86401", "integer seconds"),
+            ("[announcements.cooldowns]\nBriefing = 10", "lowercase kinds"),
         ):
             with self.subTest(content=content):
                 path = self.write_config(self.root / "bad.toml", content)
@@ -93,3 +101,23 @@ class CliConfigTests(unittest.TestCase):
                 self.assertIn(str(path), errors.getvalue())
                 self.assertIn(message, errors.getvalue())
                 self.assertNotIn("Traceback", errors.getvalue())
+
+    def test_load_announcement_settings(self) -> None:
+        path = self.write_config(
+            self.root / "auto.toml",
+            '[voice]\nenabled = true\n[announcements]\nenabled = true\n'
+            'quiet_start = "22:00"\nquiet_end = "07:30"\n[announcements.cooldowns]\nbriefing = 0\n',
+        )
+        self.assertEqual(load_settings(path), Settings(True, None, True, (1320, 450), {"briefing": 0}))
+
+    def test_invalid_announcement_arguments_do_not_load_settings(self) -> None:
+        for kind, key, text in (("INVALID", "ok", "hi"), ("briefing", "bad id", "hi"), ("briefing", "ok", " ")):
+            with (
+                self.subTest(kind=kind, key=key, text=text),
+                redirect_stderr(io.StringIO()),
+                patch("jarvis.cli.load_settings") as load,
+                self.assertRaises(SystemExit) as raised,
+            ):
+                main(["announce", kind, key, text])
+            self.assertEqual(raised.exception.code, 2)
+            load.assert_not_called()

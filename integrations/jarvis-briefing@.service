@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis %i scheduled briefing attempt
+
+[Service]
+Type=oneshot
+ExecStart="%h/.local/bin/jarvis" scheduled %i
+TimeoutStartSec=190s

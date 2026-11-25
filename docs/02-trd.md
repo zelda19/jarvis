@@ -15,22 +15,45 @@ src/jarvis/
   collectors.py
   reports.py
   voice.py
+  speech.py
+  schedule.py
+  desktop.py
 tests/
 README.md
 config.example.toml
 pyproject.toml
+setup-local.py
 ```
 
 - `cli.py` parses the command and optional configuration path. `config.py` reads the explicit path if supplied; otherwise it uses `$XDG_CONFIG_HOME/jarvis/config.toml`, falling back to `~/.config/jarvis/config.toml` when `XDG_CONFIG_HOME` is unset or empty. A missing file uses defaults; malformed TOML or invalid values produce a clear path-specific error and a nonzero exit before collection or playback.
 - `app.py` requests one timestamped snapshot per command. `collectors.py` uses one short CPU usage sample and local readings for CPU temperature, RAM, battery, free space on `/`, uptime, and local network interfaces. A failed or missing reading becomes unknown without discarding other metrics. Interface state is not evidence of internet connectivity; there are no external probes.
-- `reports.py` builds reports from the snapshot (including its timestamp) without reading the clock, collecting again, or performing I/O. Unknown data stays distinct from verified data; warning logic does not treat missing data as healthy. No numeric warning thresholds are specified here.
-- The CLI displays text before the optional briefing playback. With speech enabled, `voice.py` tries Piper with a configured local British English model and plays the generated audio with `pw-play`. If synthesis or playback is unavailable or fails, try eSpeak NG with `en-gb`. Use argument lists without a shell, pass speech text via stdin, and enforce subprocess timeouts. Report failures without losing the text result. With speech disabled (the default), do not launch any audio subprocess.
+- `reports.py` builds full text and concise speech from the same snapshot (including its timestamp) without reading the clock, collecting again, or performing I/O. Speech summarizes rather than reading terminal sections aloud. Unknown data stays distinct from verified data; warning logic does not treat missing data as healthy. No numeric warning thresholds are specified here.
+- The CLI prints and flushes the full report before calling the shared speech path once for any enabled command. `voice.py` tries Piper with a configured local British English model and plays the generated audio with `pw-play`. If synthesis or playback is unavailable or fails, try eSpeak NG with `en-gb`. Use argument lists without a shell, pass speech text via stdin, and enforce subprocess timeouts. Report failures without losing the text result. With speech disabled (the default), do not launch any audio subprocess.
 
 Usage: `jarvis [--config PATH] {status,health,briefing}`. Rich prints labeled text sections; warnings and unavailable readings do not rely on color. A printed report exits with code 0 even if readings are missing or speech fails. Config errors name the file and exit with code 2 before dispatch, and missing `psutil` or `rich` exits with code 1. The optional `[voice]` table accepts a boolean `enabled` (default `false`) and a `piper_model` path; relative model paths are based on the config file's directory.
 
-Speech runs only for an enabled `briefing`, after the terminal output is flushed. Piper needs a local ONNX voice model and its matching `.onnx.json` file. Its WAV is stored in a private temporary directory and cleaned up after playback or failure. Each tool has a 60-second timeout. When neither route can play the briefing, the CLI reports the problem on stderr and keeps the text result.
+`announce KIND EVENT_ID TEXT [--session-json JSON]` admits at most one attempt
+without collecting a report. `mute`/`unmute` bypass TOML and write a marker in
+the same XDG state directory shared by manual and automatic speech. See the
+[state and input contracts](05-schema.md). A held lock skips, never queues.
+Admission and history reservation happen under the lock before any tool runs.
+A reservation is retained after tool failure or cancellation to avoid repeats.
 
-The CPU sample blocks for 0.1 seconds. Temperature uses recognized CPU sensors only; battery charging state comes from Linux power-supply status, not from whether the laptop is plugged in. Uptime comes from `/proc/uptime`. Health flags a sensor-reported high CPU temperature, zero free bytes on `/`, or no active non-loopback interface with an IP address. Without verified evidence for a warning, it says no warnings were detected in the available readings and lists any missing ones separately.
+Piper needs a local ONNX voice model and its matching `.onnx.json` file. Its WAV is stored in a private temporary directory and cleaned up after playback or failure. Each tool has a 60-second timeout. When neither route can speak the summary, the CLI reports the problem on stderr and keeps the text result.
+
+Speech tools run in a separate session, with SIGINT handled in the foreground
+parent. On cancellation the parent kills and waits for the owned direct child,
+does not fall back, and returns 130. Tools inherit the lock descriptor so an
+abrupt parent death cannot unlock while the child is still running. Closing all
+descriptors releases the lock; forced parent death can leave an orphaned tool
+or a temporary WAV, unlike Ctrl+C. No PID files or external PID signalling.
+
+For Piper only, prefer executable `bin/piper` under the running virtual
+environment's `sys.prefix`, then use normal `PATH` lookup if it is absent or
+not executable. The launcher does not activate the virtual environment or
+alter `PATH`; `pw-play` and `espeak-ng` still use normal `PATH` lookup.
+
+The CPU sample blocks for 0.1 seconds. Temperature uses recognized CPU sensors only; battery charging state comes from Linux power-supply status, not from whether the laptop is plugged in. Uptime comes from `/proc/uptime`. Health flags a sensor-reported high CPU temperature, zero free bytes on `/`, or no active non-loopback interface with an IP address. Without verified evidence for a warning, it limits the no-warning statement to available readings and calls out missing readings. If all readings are missing, it says warnings could not be checked. Battery percentage is formatted to one decimal place in text and speech.
 
 ## Constraints
 - Target: Arch Linux, Ryzen 5 3500U, Vega 8, 24 GB RAM, Fish, and PipeWire.
@@ -44,3 +67,21 @@ The CPU sample blocks for 0.1 seconds. Temperature uses recognized CPU sensors o
 | psutil for metrics; Rich for text | Avoids parsing multiple shell command formats and keeps terminal presentation separate from collection. | Shell pipelines as the primary collector |
 | XDG TOML with defaults | Uses a local config convention and keeps setup optional, while making invalid config explicit. | Required config file or remote settings |
 | Text first; optional local speech with fallback | Preserves a useful result without audio tools or cloud access. | Mandatory playback and hosted speech |
+| User-created symlink to `bin/jarvis` under the executing Python's `sys.prefix` | Reuses the installed entry point and its venv interpreter from any cwd, without assuming a project-local venv or searching `PATH`. | `PATH` discovery, shell startup wrapper, or a second install |
+| Caller-supplied short-lived session observation | No portable authoritative desktop signal for all three blockers. Requiring a fresh tri-state observation (only all-clear passes) avoids compositor guesses, probes and resident monitoring. | Assuming a compositor or inferring “not gaming” from process names |
+| `flock` plus atomic replacement of bounded local history | The lock covers live audio as well as policy state, the kernel releases it when all holders exit, and interruption cannot expose a partial history write. | PID lockfiles, a daemon, or a database |
+| User `OnCalendar` timers plus XDG autostart dispatch to oneshot services | Clock and desktop own the triggers; activation is independent and no Jarvis process waits in the background. XDG autostart is explicit and requires desktop support. | Fish startup, a persistent scheduler, or enabling login globally |
+| Fail-closed Phase 3 logind/Niri check | Resolve the current UID's logind `Display` and require its active local seated Wayland user session. Treat `LockedHint=yes` as a blocker only. Bind the Niri IPC peer to the UID and exact logind session scope using Linux peer credentials and cgroup v2; recheck logind and scope before reporting a focus result. One on-demand `FocusedWindow` request, a 64 KiB IPC response cap, and a shared two-second boottime budget for logind and IPC; no listener or cache. Focused app ID or same-user/session Linux `comm` matches block only. No coverage for compositor processes under user-manager service scopes unless they can be independently bound in a future change. | Trusting `XDG_SESSION_ID` from the environment or `NIRI_SOCKET` alone, scanning all processes, focus history or window geometry |
+| Same `briefing` history for scheduled triggers | A login near a configured time competes for that daily slot; the existing lock covers the decision, collection, and voice. Eligibility is rechecked before synthesis, playback and fallback. | A second lock or scheduling database |
+
+Run `setup-local.py launcher` with the installed venv's Python. It validates that
+the entry point is a regular executable file before creating `~/.local/bin/jarvis`.
+`setup-local.py voice-config` separately creates the XDG TOML pointing to the checkout's absolute
+local Piper model path. Neither operation replaces existing destinations
+(including dangling symlinks). Neither changes runtime config precedence or
+modifies Fish, `PATH`, the venv, or the checkout's voice files.
+
+The built-in adapter cannot return all-clear: neither negative lock hints,
+absence of a known focused game, nor Niri IPC without explicit fullscreen
+state supplies the missing evidence. No authoritative same-clock login age
+is produced either. See the [Phase 3 decision and evidence](phase-3-verification.md#fullscreen-decision).

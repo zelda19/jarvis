@@ -1,0 +1,9 @@
+#!/usr/sbin/python -BS
+import os
+from jarvis import cli
+if os.environ.get('JARVIS_FIXTURE_DISPATCH'):
+    def dispatch(command, settings):
+        print(command, settings.voice_enabled, settings.piper_model, sep='\n')
+        return 0
+    cli._dispatch = dispatch
+raise SystemExit(cli.main())

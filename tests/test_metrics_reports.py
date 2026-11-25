@@ -101,7 +101,9 @@ class ReportTests(unittest.TestCase):
              "No active non-loopback interface with an IP address."),
         )
         unknown = dict(build_report("health", Snapshot(NOW)).sections)
-        self.assertEqual(unknown["Warnings"], ("No warnings detected in available readings.",))
+        self.assertEqual(
+            unknown["Warnings"], ("Warnings could not be checked because no system readings were available.",)
+        )
         self.assertIn("Local network", unknown["Unavailable readings"])
 
     def test_briefing_has_local_time_greeting_status_and_warnings(self) -> None:
@@ -113,3 +115,46 @@ class ReportTests(unittest.TestCase):
                 self.assertIn(f"25 November 2026, {hour:02}:30 UTC", sections["Local time"][1])
                 self.assertIn("No free storage on /.", sections["Warnings"])
                 self.assertIn("Free storage on /: 0.00 GiB", sections["System readings"])
+
+    def test_status_and_briefing_say_rounded_battery_instead_of_display_format(self) -> None:
+        for battery, value in ((72.36, "72.4"), (0, "0.0"), (None, None)):
+            snapshot = Snapshot(NOW, cpu_percent=0, battery_percent=battery, storage_free_bytes=0)
+            for command in ("status", "briefing"):
+                with self.subTest(command=command, battery=battery):
+                    report = build_report(command, snapshot)
+                    speech = report.speech_text
+                    status = "CPU usage is at 0 percent."
+                    briefing = "Good morning. It's 9 30 AM. The system drive is out of free space."
+                    self.assertTrue(speech.startswith(status if command == "status" else briefing))
+                    self.assertIn("Some readings were unavailable.", speech)
+                    self.assertNotRegex(speech, r"System readings|Warnings|Local time|%|GiB|/|\n")
+                    self.assertLessEqual(speech.count("free space"), 1)
+                    if value is None:
+                        self.assertIn("Battery: Unavailable", dict(report.sections)["System readings"])
+                        self.assertNotIn("Battery is at", speech)
+                    else:
+                        self.assertIn(f"Battery: {value}%", dict(report.sections)["System readings"])
+                        self.assertEqual(speech.count(f"Battery is at {value} percent."), 1)
+
+    def test_health_speech_qualifies_no_warnings_and_summarizes_verified_warnings(self) -> None:
+        full = Snapshot(NOW, 0, CpuTemperature(45, 90), 0, 0, "Discharging", 1024**3, 0, True)
+        self.assertEqual(build_report("health", full).speech_text, "No warnings in the available readings.")
+        partial = Snapshot(NOW, storage_free_bytes=1024**3)
+        self.assertEqual(
+            build_report("health", partial).speech_text,
+            "No warnings in the available readings. Some readings were unavailable.",
+        )
+        warning = Snapshot(NOW, cpu_temperature=CpuTemperature(90, 90), storage_free_bytes=0, local_network=False)
+        self.assertEqual(
+            build_report("health", warning).speech_text,
+            "The CPU reached its temperature limit. The system drive is out of free space. "
+            "There's no active local network interface with an IP address. Some readings were unavailable.",
+        )
+
+    def test_all_missing_speech_does_not_confirm_health_or_report_zero(self) -> None:
+        for command in ("status", "health", "briefing"):
+            with self.subTest(command=command):
+                speech = build_report(command, Snapshot(NOW)).speech_text
+                self.assertIn("no system readings were available", speech.lower())
+                self.assertNotIn("No warnings", speech)
+                self.assertNotIn("percent", speech)

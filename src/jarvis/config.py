@@ -1,9 +1,13 @@
 """Load and validate local settings without changing the filesystem."""
 
 import os
+import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+HISTORY_SECONDS = 24 * 60 * 60
+KIND_PATTERN = r"[a-z][a-z0-9_-]{0,31}"
 
 
 class ConfigError(ValueError):
@@ -14,15 +18,65 @@ class ConfigError(ValueError):
 class Settings:
     voice_enabled: bool = False
     piper_model: Path | None = None
+    announcements_enabled: bool = False
+    quiet_hours: tuple[int, int] | None = None
+    cooldowns: dict[str, int] = field(default_factory=dict)
+    login_greeting: bool = False
+    morning: str | None = None
+    evening: str | None = None
+    game_app_ids: tuple[str, ...] = ()
+    game_process_names: tuple[str, ...] = ()
+
+
+def _minute(value: object) -> int:
+    if not _valid_time(value):
+        raise ValueError("quiet_start and quiet_end must both be quoted HH:MM (00:00–23:59)")
+    return int(value[:2]) * 60 + int(value[3:])
+
+
+def _valid_time(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", value) is not None
+
+
+def _game_names(data: dict, key: str, limit: int) -> tuple[str, ...]:
+    values = data.get(key, [])
+    if not isinstance(values, list) or len(values) > 64 or any(
+        not isinstance(value, str) or not value.strip() or not value.isprintable()
+        or len(value.encode("utf-8")) > limit for value in values
+    ):
+        raise ValueError(f"schedule.{key} must be an array of up to 64 nonblank printable strings (max {limit} UTF-8 bytes each)")
+    return tuple(values)
+
+
+def _announcement_settings(data: object) -> tuple[bool, tuple[int, int] | None, dict[str, int]]:
+    if not isinstance(data, dict) or data.keys() - {"enabled", "quiet_start", "quiet_end", "cooldowns"}:
+        raise ValueError("[announcements] must be a table with only enabled, quiet_start, quiet_end, and cooldowns")
+    enabled = data.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("enabled must be true or false")
+    quiet = None
+    if "quiet_start" in data or "quiet_end" in data:
+        quiet = (_minute(data.get("quiet_start")), _minute(data.get("quiet_end")))
+        if quiet[0] == quiet[1]:
+            raise ValueError("quiet_start and quiet_end must differ")
+    cooldowns = data.get("cooldowns", {})
+    if not isinstance(cooldowns, dict) or len(cooldowns) > 32 or any(
+        not re.fullmatch(KIND_PATTERN, kind)
+        or type(seconds) is not int or not 0 <= seconds <= HISTORY_SECONDS
+        for kind, seconds in cooldowns.items()
+    ):
+        raise ValueError("cooldowns must map up to 32 lowercase kinds to integer seconds (0–86400)")
+    return enabled, quiet, cooldowns
+
+
+def config_path() -> Path:
+    """Return the default configuration path."""
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "jarvis/config.toml"
 
 
 def load_settings(path: Path | None = None) -> Settings:
     """Load an explicit or XDG config file; a missing file uses defaults."""
-    if path is None:
-        config_home = os.environ.get("XDG_CONFIG_HOME")
-        base = Path(config_home) if config_home else Path.home() / ".config"
-        path = base / "jarvis" / "config.toml"
-
+    path = config_path() if path is None else path
     try:
         with path.open("rb") as file:
             data = tomllib.load(file)
@@ -33,8 +87,8 @@ def load_settings(path: Path | None = None) -> Settings:
     except OSError as exc:
         raise ConfigError(f"{path}: could not read configuration: {exc.strerror}") from exc
 
-    if data.keys() - {"voice"}:
-        raise ConfigError(f"{path}: only the [voice] section is supported")
+    if data.keys() - {"voice", "announcements", "schedule"}:
+        raise ConfigError(f"{path}: only [voice], [announcements], and [schedule] sections are supported")
     voice = data.get("voice", {})
     if not isinstance(voice, dict):
         raise ConfigError(f"{path}: voice must be a TOML table")
@@ -46,8 +100,30 @@ def load_settings(path: Path | None = None) -> Settings:
         raise ConfigError(f"{path}: voice.enabled must be true or false")
 
     model = voice.get("piper_model")
-    if model is None:
-        return Settings(voice_enabled=enabled)
-    if not isinstance(model, str) or not model.strip() or "\0" in model:
+    if model is not None and (not isinstance(model, str) or not model.strip() or "\0" in model):
         raise ConfigError(f"{path}: voice.piper_model must be a non-empty file path")
-    return Settings(voice_enabled=enabled, piper_model=path.parent / model)
+    try:
+        automatic, quiet, cooldowns = _announcement_settings(data.get("announcements", {}))
+    except ValueError as exc:
+        raise ConfigError(f"{path}: announcements: {exc}") from exc
+    schedule = data.get("schedule", {})
+    if not isinstance(schedule, dict) or schedule.keys() - {
+        "login_greeting", "morning", "evening", "game_app_ids", "game_process_names",
+    }:
+        raise ConfigError(f"{path}: [schedule] only accepts login_greeting, morning, evening, game_app_ids, and game_process_names")
+    login = schedule.get("login_greeting", False)
+    if not isinstance(login, bool):
+        raise ConfigError(f"{path}: schedule.login_greeting must be true or false")
+    for slot in ("morning", "evening"):
+        if slot in schedule and not _valid_time(schedule[slot]):
+            raise ConfigError(f"{path}: schedule.{slot} must be quoted HH:MM (00:00–23:59)")
+    morning, evening = schedule.get("morning"), schedule.get("evening")
+    if morning is not None and morning == evening:
+        raise ConfigError(f"{path}: schedule.morning and schedule.evening must differ")
+    try:
+        app_ids = _game_names(schedule, "game_app_ids", 255)
+        process_names = _game_names(schedule, "game_process_names", 15)
+    except ValueError as exc:
+        raise ConfigError(f"{path}: {exc}") from exc
+    return Settings(enabled, path.parent / model if model is not None else None,
+                    automatic, quiet, cooldowns, login, morning, evening, app_ids, process_names)

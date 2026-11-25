@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis graphical login greeting attempt
+
+[Service]
+Type=oneshot
+ExecStart="%h/.local/bin/jarvis" scheduled login
+TimeoutStartSec=190s

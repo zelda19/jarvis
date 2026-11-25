@@ -1,0 +1,11 @@
+[Unit]
+Description=Jarvis %i local briefing timer
+
+[Timer]
+AccuracySec=1s
+Persistent=false
+WakeSystem=false
+Unit=jarvis-briefing@%i.service
+
+[Install]
+WantedBy=timers.target
