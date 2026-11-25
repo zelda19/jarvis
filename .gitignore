@@ -1,0 +1,23 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Voice models
+models/voice/*.onnx
+models/voice/*.onnx.json
+
+# Generated audio
+*.wav
+*.mp3
+
+# Credentials
+.env
+credentials.json
+token.json
+
+# Local data
+*.db
+*.sqlite3
+*.log
