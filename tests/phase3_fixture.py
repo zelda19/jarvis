@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import ModuleType
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,10 +26,18 @@ def regressions(mode):
     sys.modules["psutil"] = psutil
     loader = unittest.defaultTestLoader
     if mode == "focused":
-        suite = loader.loadTestsFromNames(("test_schedule", "test_desktop"))
+        suite = loader.loadTestsFromNames(("test_schedule", "test_desktop", "test_speech_controls.PolicyTests"))
     else:
         suite = loader.discover(str(ROOT / "tests"), pattern="test_*.py")
-    return int(not unittest.TextTestRunner(verbosity=2, failfast=True).run(suite).wasSuccessful())
+    run = subprocess.run
+
+    def isolated_run(argv, *args, **kwargs):
+        if Path(argv[0]).name in {"loginctl", "busctl"}:
+            raise AssertionError("unmocked logind call")
+        return run(argv, *args, **kwargs)
+
+    with patch.object(subprocess, "run", isolated_run):
+        return int(not unittest.TextTestRunner(verbosity=2, failfast=True).run(suite).wasSuccessful())
 
 
 def measure(base):
@@ -39,7 +48,9 @@ def measure(base):
     )
     cases = {"login-check": ("login", "--check"), "login-trigger": ("login",)}
     samples = {name: [] for name in cases}
-    cmd = [sys.executable, "-S", "-B", "-m", "jarvis.cli", "--config", str(config), "scheduled"]
+    fixture = ('from jarvis import desktop, cli; desktop.check = lambda **kw: "session-unavailable"; '
+               'raise SystemExit(cli.main())')
+    cmd = [sys.executable, "-S", "-B", "-c", fixture, "--config", str(config), "scheduled"]
     for attempt in range(7):
         for case in (tuple(cases) if not attempt % 2 else tuple(reversed(cases))):
             start = time.perf_counter_ns()
@@ -49,7 +60,7 @@ def measure(base):
                 _, status, usage = os.wait4(process.pid, 0)
                 wall = (time.perf_counter_ns() - start) / 1_000_000
                 process.returncode = os.waitstatus_to_exitcode(status)
-            if process.returncode or output != b"scheduled: suppressed: niri-socket-unavailable\n":
+            if process.returncode or output != b"scheduled: suppressed: session-unavailable\n":
                 raise SystemExit(f"unexpected {case} result: {process.returncode}: {output!r}")
             samples[case].append((wall, 1000 * (usage.ru_utime + usage.ru_stime), usage.ru_maxrss))
     if Path(os.environ["XDG_STATE_HOME"]).exists():

@@ -24,8 +24,7 @@ class Settings:
     login_greeting: bool = False
     morning: str | None = None
     evening: str | None = None
-    game_app_ids: tuple[str, ...] = ()
-    game_process_names: tuple[str, ...] = ()
+    address: str = "sir"
 
 
 def _minute(value: object) -> int:
@@ -38,14 +37,13 @@ def _valid_time(value: object) -> bool:
     return isinstance(value, str) and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", value) is not None
 
 
-def _game_names(data: dict, key: str, limit: int) -> tuple[str, ...]:
+def _validate_legacy_game_names(data: dict, key: str, limit: int) -> None:
     values = data.get(key, [])
     if not isinstance(values, list) or len(values) > 64 or any(
         not isinstance(value, str) or not value.strip() or not value.isprintable()
         or len(value.encode("utf-8")) > limit for value in values
     ):
         raise ValueError(f"schedule.{key} must be an array of up to 64 nonblank printable strings (max {limit} UTF-8 bytes each)")
-    return tuple(values)
 
 
 def _announcement_settings(data: object) -> tuple[bool, tuple[int, int] | None, dict[str, int]]:
@@ -87,8 +85,14 @@ def load_settings(path: Path | None = None) -> Settings:
     except OSError as exc:
         raise ConfigError(f"{path}: could not read configuration: {exc.strerror}") from exc
 
-    if data.keys() - {"voice", "announcements", "schedule"}:
-        raise ConfigError(f"{path}: only [voice], [announcements], and [schedule] sections are supported")
+    if data.keys() - {"voice", "announcements", "schedule", "personality"}:
+        raise ConfigError(f"{path}: only [voice], [announcements], [schedule], and [personality] sections are supported")
+    personality = data.get("personality", {})
+    if not isinstance(personality, dict) or personality.keys() - {"address"}:
+        raise ConfigError(f"{path}: [personality] must be a table with only address")
+    address = personality.get("address", "sir")
+    if not isinstance(address, str) or not address.isprintable() or not address.strip():
+        raise ConfigError(f"{path}: personality.address must be a nonblank printable single-line string")
     voice = data.get("voice", {})
     if not isinstance(voice, dict):
         raise ConfigError(f"{path}: voice must be a TOML table")
@@ -121,9 +125,9 @@ def load_settings(path: Path | None = None) -> Settings:
     if morning is not None and morning == evening:
         raise ConfigError(f"{path}: schedule.morning and schedule.evening must differ")
     try:
-        app_ids = _game_names(schedule, "game_app_ids", 255)
-        process_names = _game_names(schedule, "game_process_names", 15)
+        _validate_legacy_game_names(schedule, "game_app_ids", 255)
+        _validate_legacy_game_names(schedule, "game_process_names", 15)
     except ValueError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
     return Settings(enabled, path.parent / model if model is not None else None,
-                    automatic, quiet, cooldowns, login, morning, evening, app_ids, process_names)
+                    automatic, quiet, cooldowns, login, morning, evening, address.strip())

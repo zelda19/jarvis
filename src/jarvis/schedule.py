@@ -1,36 +1,18 @@
 """One-shot graphical login and calendar briefing policy."""
 
 import time
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from .config import Settings
-from .speech import Announcement, _muted, _state_dir, policy_reason, speak
+from .desktop import Session, check as _desktop
+from .personality import addressed_summary
+from .speech import Announcement, automatic_marker_reason, policy_reason, speak
 from .voice import VoiceError
 
 SLOTS = ("morning", "evening")
 WINDOW = 60
 NEAR = 300
-FRESH_NS = 5_000_000_000
-LOGIN_NS = 60_000_000_000
-
-
-@dataclass(frozen=True)
-class Desktop:
-    """A complete observation of the active local graphical session."""
-
-    observed_ns: int
-    gaming: bool
-    fullscreen: bool
-    locked: bool
-    login_ns: int | None = None
-
-
-def _desktop(settings: Settings) -> Desktop | str:
-    from .desktop import desktop_reason
-
-    return desktop_reason(settings)
 
 
 def _boot_ns() -> int:
@@ -81,40 +63,32 @@ def run(trigger: str, settings: Settings, *, check: bool = False) -> str | None:
     slot_key = _slot(trigger, settings, datetime.now())
     if trigger != "login" and slot_key is None:
         return "outside-slot-window"
-    login_ns = None
+    reason = automatic_marker_reason()
+    if reason:
+        return reason
+    session = None
 
     def eligible() -> str | None:
-        nonlocal login_ns
-        signal = _desktop(settings)
+        nonlocal session
+        signal = _desktop(login=trigger == "login")
         now = _boot_ns()
         if not 0 <= now - started < WINDOW * 1_000_000_000:
             return "trigger-expired"
         if _slot(trigger, settings, datetime.now()) != slot_key:
             return "slot-changed"
-        if not isinstance(signal, Desktop):
-            return signal if isinstance(signal, str) and signal else "session-unavailable"
-        if type(signal.observed_ns) is not int or not 0 <= now - signal.observed_ns < FRESH_NS:
-            return "session-stale"
-        flags = (("locked", signal.locked), ("fullscreen", signal.fullscreen), ("gaming", signal.gaming))
-        if any(type(value) is not bool for _, value in flags):
-            return "session-incomplete"
-        for name, busy in flags:
-            if busy:
-                return name
-        if trigger == "login":
-            if type(signal.login_ns) is not int or not 0 <= now - signal.login_ns < LOGIN_NS:
-                return "login-not-fresh"
-            if login_ns is not None and login_ns != signal.login_ns:
-                return "session-changed"
-            login_ns = signal.login_ns
+        if isinstance(signal, str):
+            return signal
+        if session is not None and signal != session:
+            return "session-changed"
+        session = signal
         return None
 
     reason = eligible()
     if reason:
         return reason
     if check:
-        return "muted" if _muted(_state_dir() / "muted") else None
+        return automatic_marker_reason()
     # Use a kernel boot identity only for unscheduled login IDs, never for logs.
-    key = slot_key or f"login:{_boot_id()}:{login_ns}"
-    text = "Welcome back." if trigger == "login" else _briefing
+    key = slot_key or f"login:{_boot_id()}:{session.login_ns}"
+    text = "Welcome back." if trigger == "login" else lambda: addressed_summary(_briefing(), settings.address)
     return speak(text, settings, Announcement("briefing", key, eligible))

@@ -65,7 +65,7 @@ These samples do not establish a performance difference or quantify the cost
 of a real desktop probe, report collection, synthesis, playback, the user
 manager, or idle, gaming, or battery impact.
 
-## Desktop compatibility evidence
+## Superseded desktop compatibility experiment
 
 The user reports Niri 26.04 (`8ed0da4`), logind Wayland with active yes and
 state active, `LockedHint=no`, and `NIRI_SOCKET` present. Their focused-window
@@ -146,6 +146,82 @@ session, exact positive matches, check-only output and the unchanged
 disabled fast path. They do not verify real protocol advertisement,
 session binding on the target, or playback. No resource measurements were
 rerun.
+
+## Approved policy change
+
+Phase 3 now uses bounded logind checks for both automatic paths. The earlier
+Niri/foreign-toplevel evaluation is historical: neither unknown fullscreen
+nor an unavailable compositor can suppress speech. `LockedHint=no` is
+required for the lock gate only; it is a compositor/session-maintained hint,
+not a separate verification of what the lock screen is showing.
+
+Login additionally checks logind's monotonic and realtime session creation
+stamps against the corresponding clocks. Both must be present, not in the
+future, and younger than 60 seconds. This avoids admitting ordinary stale
+sessions after suspend or a wall-clock adjustment alone. It measures logind
+session creation, not graphical readiness. Fresh checks and session identity
+comparison reduce races; there is no continued monitoring during playback.
+
+`gaming on/off` now implements the proposed automatic-only marker.
+The deprecated caller-supplied JSON and valid game matching lists are
+accepted for compatibility but ignored. The `--desktop-check` syntax
+is unchanged; it reports logind only. Without the gaming marker there is
+no automatic protection against interruptions while gaming or fullscreen.
+No hooks, timers, live system, device, or playback were used for the offline
+verification. At that stage, user acceptance was still pending; see the
+[scratch Fish walkthrough](../README.md#read-only-diagnostics-no-activation-or-speech).
+
+### Current offline verification
+
+Ran once from the project root:
+
+```sh
+git diff --check && python -I -S -B tests/phase3_fixture.py focused && python -I -S -B tests/phase3_fixture.py tests
+```
+
+Exit 0: **34 focused tests in 0.230 s**, then **74 full tests in 4.882 s**.
+The runner blocks unmocked logind calls, isolates fixture files under `tests/`,
+and stubs metrics; automatic subprocess regressions inject a fake session
+and launch only fixture-owned Python speech tools. Cases cover eligibility
+without a compositor, required logind evidence, separate login freshness,
+both automatic gaming blockers, unaffected manual voice, rechecks, quiet
+hours, mute, cooldown, deduplication, and concurrent speech locking. No
+live checks or new measurements were performed.
+
+## Live evening briefing
+
+The user heard the automatic evening briefing at 18:30 in the original JARVIS
+voice, without manual intervention. For that run, the user-supplied systemd
+journal reports a start at 18:30:00 and a finish at 18:30:09, with 7.240 seconds
+of CPU time, 9.098 seconds of wall-clock time, and 187.7 MiB peak memory.
+
+This is one real systemd user service run, distinct from the isolated
+resource measurements above. It verifies the evening briefing only.
+
+## Graphical login greeting withdrawn
+
+The user reported that the graphical login greeting did not work and explicitly
+withdrew it from Phase 3 acceptance. This is not a pass; no debugging or repeat
+check is planned. Earlier login fixtures and diagnostics above are historical
+evidence, not proof of a working graphical login greeting. The implementation,
+systemd units, runtime configuration, and timer state were not changed. The
+user can [back up the installer-created autostart symlink](../README.md#back-up-the-withdrawn-login-autostart-link)
+without changing any of those.
+
+## Phase 3 closeout
+
+The user approved closing Phase 3 under revised criteria. The 18:30 evening
+briefing is confirmed live by the user-observed original JARVIS voice and the
+systemd journal above. The morning timer remains available and its automated
+verification passed. The user waived live verification because they rarely
+use it in the morning; no live pass is claimed. The graphical login greeting
+remains withdrawn, not passed.
+
+The live missed-slot-after-resume reliability check remains open under
+[Phase 7](06-plan.md#v02-phase-7-performance-and-reliability). It has not passed
+live verification and is not a Phase 3 gate. Phase 4 was later withdrawn, not
+completed. [Phase 5 interactive `jarvis chat`](06-plan.md#v02-phase-5-interactive-jarvis-chat)
+is the next development milestone, as a proposal only.
 
 ## Changed paths
 

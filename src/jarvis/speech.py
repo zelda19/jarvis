@@ -15,14 +15,13 @@ from .config import HISTORY_SECONDS, KIND_PATTERN, Settings
 
 EVENT_PATTERN = r"[A-Za-z0-9_.:-]{1,128}"
 _CAPACITY = 128
-_FRESH_NS = 5_000_000_000
 
 
 @dataclass(frozen=True)
 class Announcement:
     kind: str
     event_id: str
-    session: str | Callable[[], str | None]
+    session: Callable[[], str | None] | None = None
 
 
 def _state_dir() -> Path:
@@ -41,8 +40,23 @@ def _prepare_state() -> Path:
 
 def set_muted(muted: bool) -> None:
     """Change the speech override without writing config or interrupting playback."""
-    marker = _prepare_state() / "muted"
-    if muted:
+    _set_marker("muted", muted)
+
+
+def set_gaming(enabled: bool) -> None:
+    """Change the automatic-only gaming blocker without writing config."""
+    _set_marker("gaming", enabled)
+
+
+def set_disabled(disabled: bool) -> None:
+    """Change only the master blocker; do not wait on or signal speech."""
+    if disabled or is_disabled():
+        _set_marker("disabled", disabled)
+
+
+def _set_marker(name: str, enabled: bool) -> None:
+    marker = _prepare_state() / name
+    if enabled:
         try:
             marker.touch(mode=0o600, exist_ok=False)
         except FileExistsError:
@@ -51,7 +65,7 @@ def set_muted(muted: bool) -> None:
         marker.unlink(missing_ok=True)
 
 
-def _muted(marker: Path) -> bool:
+def _marked(marker: Path) -> bool:
     try:
         marker.lstat()
     except FileNotFoundError:
@@ -59,28 +73,25 @@ def _muted(marker: Path) -> bool:
     return True
 
 
-def _session_clear(raw: str) -> bool:
-    if len(raw) > 512:
-        return False
-    try:
-        signal = json.loads(raw, object_pairs_hook=_unique_object)
-    except (ValueError, RecursionError):
-        return False
-    if not isinstance(signal, dict) or signal.keys() != {"observed_ns", "gaming", "fullscreen", "locked"}:
-        return False
-    stamp = signal["observed_ns"]
-    return (
-        type(stamp) is int
-        and all(signal[key] is False for key in ("gaming", "fullscreen", "locked"))
-        and 0 <= time.clock_gettime_ns(time.CLOCK_BOOTTIME) - stamp < _FRESH_NS
-    )
+def is_disabled() -> bool:
+    return _marked(_state_dir() / "disabled")
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("duplicate signal keys")
-    return result
+def is_muted() -> bool:
+    return _marked(_state_dir() / "muted")
+
+
+def is_gaming() -> bool:
+    return _marked(_state_dir() / "gaming")
+
+
+def automatic_marker_reason() -> str | None:
+    """Read automatic blockers without creating state."""
+    if is_disabled():
+        return "jarvis-disabled"
+    if is_muted():
+        return "muted"
+    return "gaming" if is_gaming() else None
 
 
 def _quiet(settings: Settings) -> bool:
@@ -134,6 +145,8 @@ def _reserve(root: Path, settings: Settings, event: Announcement) -> str | None:
 
 def policy_reason(settings: Settings) -> str | None:
     """Return the shared automatic opt-in/time suppression reason, if any."""
+    if is_disabled():
+        return "jarvis-disabled"
     if not settings.voice_enabled:
         return "voice-disabled"
     if not settings.announcements_enabled:
@@ -143,26 +156,42 @@ def policy_reason(settings: Settings) -> str | None:
 
 def speak(text: str | Callable[[], str], settings: Settings, event: Announcement | None = None) -> str | None:
     """Try speech once, under the shared lock; return a coarse suppression code."""
+    session_id = None
+
     def eligibility() -> str | None:
+        nonlocal session_id
         if event is None:
-            return None if settings.voice_enabled else "voice-disabled"
-        reason = policy_reason(settings)
+            if not settings.voice_enabled:
+                return "voice-disabled"
+            return "jarvis-disabled" if is_disabled() else None
+        reason = policy_reason(settings) or automatic_marker_reason()
         if reason:
             return reason
-        if callable(event.session):
+        if event.session is not None:
             return event.session()
-        return None if _session_clear(event.session) else "session-not-clear"
 
-    reason = eligibility()
-    if reason:
-        return reason
+        from .desktop import check
+
+        session = check()
+        if isinstance(session, str):
+            return session
+        if session_id is not None and session.id != session_id:
+            return "session-changed"
+        session_id = session.id
+        return None
+
     try:
+        reason = eligibility()
+        if reason:
+            return reason
         root = _prepare_state()
         marker = root / "muted"
 
         def ready() -> bool:
             nonlocal reason
-            reason = "muted" if _muted(marker) else eligibility()
+            reason = "muted" if event is None and _marked(marker) else eligibility()
+            if reason is None and event is not None and is_disabled():
+                reason = "jarvis-disabled"
             return reason is None
 
         fd = os.open(root / "speech.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -177,6 +206,8 @@ def speak(text: str | Callable[[], str], settings: Settings, event: Announcement
                 reason = _reserve(root, settings, event)
                 if reason:
                     return reason
+                if is_disabled():
+                    return "jarvis-disabled"
             voice.speak(text() if callable(text) else text, settings.piper_model, fd, ready)
             return reason
         finally:

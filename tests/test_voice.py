@@ -11,9 +11,10 @@ from tempfile import TemporaryDirectory
 from types import ModuleType
 from unittest.mock import patch
 
-from jarvis.cli import _dispatch
+from jarvis.cli import _dispatch, main
 from jarvis.collectors import Snapshot
 from jarvis.config import Settings
+from jarvis.personality import addressed_summary
 from jarvis.reports import build_report
 from jarvis.speech import speak as admit_speech
 from jarvis.voice import _run, speak
@@ -164,12 +165,38 @@ class ReportSpeechTests(unittest.TestCase):
         self.check_enabled_commands(fail=True)
 
     def test_muted_report_keeps_full_text_without_audio(self) -> None:
-        from jarvis.cli import main
-
         self.assertEqual(main(["mute"]), 0)
         self.assertEqual(_dispatch("status", Settings(True, MODEL)), 0)
         self.assertIn("System status", self.output.getvalue())
         self.run_tool.assert_not_called()
+
+    def test_master_disabled_keeps_manual_report_text_only(self):
+        self.assertEqual(main(["disable"]), 0)
+        self.assertEqual(_dispatch("status", Settings(True, MODEL)), 0)
+        self.assertIn("System status", self.output.getvalue())
+        self.run_tool.assert_not_called()
+        self.assertEqual(self.errors.getvalue(), "")
+
+    def test_master_disable_between_synthesis_and_next_stage(self):
+        with (
+            patch.object(Path, "is_file", return_value=True),
+            patch("jarvis.voice.TemporaryDirectory", return_value=nullcontext("/fake/audio")),
+        ):
+            for fail in (False, True):
+                with self.subTest(synthesis_failed=fail):
+                    def synthesis(args, fd, text):
+                        self.assertEqual(args[0], "piper")
+                        self.assertEqual(main(["disable"]), 0)  # Another invocation, while the lock is held.
+                        if fail:
+                            raise FileNotFoundError("fixture failure")
+
+                    self.run_tool.reset_mock()
+                    self.run_tool.side_effect = synthesis
+                    self.assertEqual(_dispatch("status", Settings(True, MODEL)), 0)
+                    self.run_tool.assert_called_once()
+                    self.assertEqual(main(["enable"]), 0)
+                    self.run_tool.assert_called_once()
+        self.assertEqual(self.errors.getvalue(), "")
 
     def check_enabled_commands(self, *, fail: bool) -> None:
         with (
@@ -199,7 +226,8 @@ class ReportSpeechTests(unittest.TestCase):
 
                     def check_playback(args: list[str], fd: int, text: str | None = None) -> None:
                         if args[0] != "pw-play":
-                            self.assertEqual(text, report.speech_text)
+                            self.assertEqual(text, addressed_summary(report.speech_text, "sir"))
+                            self.assertEqual(text.count(", sir."), 1)
                         if fail:
                             raise FileNotFoundError(args[0])
 
@@ -208,7 +236,7 @@ class ReportSpeechTests(unittest.TestCase):
                     self.run_tool.side_effect = check_playback
                     self.assertEqual(_dispatch(command, Settings(True, MODEL)), 0)
                     self.collect.assert_called_once()
-                    self.speak.assert_called_once_with(report.speech_text, Settings(True, MODEL))
+                    self.speak.assert_called_once_with(addressed_summary(report.speech_text, "sir"), Settings(True, MODEL))
                     self.assertEqual(self.output.getvalue(), expected)
                     tools = [call.args[0][0] for call in self.run_tool.call_args_list]
                     self.assertEqual(tools, ["piper", "espeak-ng" if fail else "pw-play"])

@@ -1,9 +1,10 @@
 """Generate structured reports without performing I/O."""
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from .collectors import Snapshot
+from .personality import greeting
 
 
 @dataclass(frozen=True)
@@ -11,6 +12,14 @@ class Report:
     title: str
     sections: tuple[tuple[str, tuple[str, ...]], ...]
     speech_text: str
+
+
+_FOCUSED_LABELS = {
+    "battery": "Battery",
+    "temperature": "CPU temperature",
+    "memory": "Memory usage",
+    "storage": "Free storage on /",
+}
 
 
 def _warnings(snapshot: Snapshot) -> tuple[tuple[str, str], ...]:
@@ -47,9 +56,34 @@ def _readings(snapshot: Snapshot) -> tuple[tuple[str, str | None], ...]:
     )
 
 
+def _local_time(now: datetime) -> tuple[str, str]:
+    minutes = f" {now.minute:02}" if now.minute else ""
+    speech = f"It's {now.hour % 12 or 12}{minutes} {'AM' if now.hour < 12 else 'PM'}."
+    return now.strftime("%A, %d %B %Y, %H:%M %Z").strip(), speech
+
+
+def _focused_report(command: str, readings: dict[str, str | None]) -> Report:
+    label = _FOCUSED_LABELS[command]
+    value = readings[label] or "Unavailable"
+    text = f"{label}: {value}"
+    spoken_label = "Free storage on the system drive" if command == "storage" else label
+    spoken_value = value.replace("%", " percent").replace(" °C", " degrees Celsius").replace(" GiB", " gibibytes")
+    speech = f"{spoken_label} is {spoken_value.lower() if value == 'Unavailable' else spoken_value}."
+    if command == "battery":
+        state = readings["Battery charging state"] or "Unavailable"
+        text += f"; charging state: {state}"
+        speech += f" Charging state: {state.lower()}."
+    return Report(text, (), speech)
+
+
 def build_report(command: str, snapshot: Snapshot) -> Report:
-    """Build a status, health or briefing report from the same measurements."""
+    """Build a full or focused report from one set of readings."""
+    if command == "time":
+        text, speech = _local_time(snapshot.timestamp)
+        return Report(f"Local time: {text}", (), speech)
     readings = _readings(snapshot)
+    if command in _FOCUSED_LABELS:
+        return _focused_report(command, dict(readings))
     unavailable = tuple(name for name, value in readings if value is None)
     all_missing = len(unavailable) == len(readings)
     missing = ""
@@ -88,10 +122,9 @@ def build_report(command: str, snapshot: Snapshot) -> Report:
         return Report("System health", sections, " ".join(spoken_health))
     if command == "briefing":
         now = snapshot.timestamp
-        greeting = "Good morning" if now.hour < 12 else "Good afternoon" if now.hour < 18 else "Good evening"
-        opening = ("Local time", (f"{greeting}.", now.strftime("%A, %d %B %Y, %H:%M %Z").strip()))
-        minutes = f" {now.minute:02}" if now.minute else ""
-        local_time = f"It's {now.hour % 12 or 12}{minutes} {'AM' if now.hour < 12 else 'PM'}."
-        speech = " ".join(filter(None, (f"{greeting}.", local_time, *spoken_health, charge)))
+        salutation = greeting(now.hour)
+        time_text, local_time = _local_time(now)
+        opening = ("Local time", (f"{salutation}.", time_text))
+        speech = " ".join(filter(None, (f"{salutation}.", local_time, *spoken_health, charge)))
         return Report("Daily briefing", (opening, *sections, metrics), speech)
     raise ValueError(f"Unsupported command: {command}")

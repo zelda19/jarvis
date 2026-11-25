@@ -1,0 +1,7 @@
+[voice]
+enabled = true
+[announcements]
+enabled = true
+[schedule]
+login_greeting = true
+morning = "17:50"

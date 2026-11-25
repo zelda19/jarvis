@@ -109,8 +109,14 @@ The two gates for starting v0.2 Phase 1 are:
 Both gates were met: v0.1 manual signoff is recorded above, and Astra confirmed
 the user's explicit approval to implement Phase 1 only at that time. Phase 1
 is now closed, and Phase 2 was separately approved and closed. The user then
-approved Phase 3 only. Phases 4–7 remain on standby. Candidate dependencies
-are not selections or compatibility claims.
+approved Phase 3 and closed it under the revised criteria below. The user
+withdrew Phase 4 without completing it. The user approved typed chat for Phase 5;
+offline verification passed and the user reported partial live results.
+Remaining manual checks are pending. Phase 7 is the active milestone for
+approved offline reliability and performance verification only. Recognition,
+push-to-talk, and wake are on indefinite hold, not completed. Gmail and other
+external integrations remain postponed. Candidate dependencies are not
+selections or compatibility claims.
 
 ### v0.2 Phase 1: Simpler CLI launcher
 
@@ -178,84 +184,295 @@ detector has been added. Automatic speech stays silent when session state is
 unknown, including when a trusted caller has not supplied all required fresh
 signals.
 
-### v0.2 Phase 3: Login greeting and scheduled briefings
+### v0.2 Phase 3: Scheduled briefings
 
-- **Acceptance:** Offer an opt-in login greeting and morning/evening systemd user
-  timers for briefings. Honor Phase 2 controls, coalesce nearby login and timer
-  triggers, and skip stale catch-up after suspend or missed runs.
-- **Risk:** Login, resume, and timer events may bunch up or arrive after their
+- **Acceptance:** Offer opt-in morning/evening systemd user timers for briefings.
+  Coalesce nearby triggers and skip stale catch-up.
+  `announce` and `scheduled` require fresh active local graphical logind
+  evidence with an explicit unlocked hint. Keep opt-ins, quiet hours, mute,
+  deduplication, cooldown and shared lock/rechecks. Gaming mode blocks only
+  automatic speech and never overrides another gate. No compositor or fullscreen gate.
+- **Risk:** Resume and timer events may bunch up or arrive after their
   intended window.
-- **Verify:** Exercise simulated login, scheduled times, overlapping triggers,
-  and resume after a missed window; confirm one eligible announcement and no
-  stale playback requests.
+- **Verify:** Exercise scheduled times, overlapping triggers, and stale
+  playback suppression offline. The live missed-slot-after-resume check is
+  deferred to Phase 7 and is not a Phase 3 acceptance gate.
 - [x] Offline verification: corrected the shared test clock and verified
   quiet-hours boundaries and suppression. The [Phase 3 verification record](phase-3-verification.md)
   records 14 focused and 62 full passing tests and both isolated resource samples.
-- [x] Desktop compatibility offline verification: logind/Niri positive
-  blockers and independent read-only diagnostics; 25 focused and 73 full
-  tests passed in the [follow-up](phase-3-verification.md#desktop-compatibility-offline-verification).
-- [ ] Live verification: the user identified Niri 26.04; the Phase 3
-  logind/Niri check supports positive blockers but cannot establish all-clear.
-  Keep hooks and timers disabled and follow the
+- [x] Prior, superseded desktop compatibility experiment: logind/Niri
+  diagnostics; see the [historical record](phase-3-verification.md#desktop-compatibility-offline-verification).
+- [x] Approved policy change verified offline: compositor-free logind checks
+  and automatic-only gaming mode. See the [current record](phase-3-verification.md#current-offline-verification)
+  for 34 focused and 74 full passing tests.
+- **Live evidence:** The diagnostic stage used the
   [user-only diagnostics](../README.md#read-only-diagnostics-no-activation-or-speech).
-  All-clear coverage (including login freshness), graphical login and timer
-  wiring, missed/resumed schedules, and safe playback remain pending.
+  The user ran `env -u NIRI_SOCKET "$HOME/.local/bin/jarvis" scheduled --desktop-check`
+  in a graphical terminal and observed `scheduled: desktop: session-eligible`.
+  This is evidence for the terminal diagnostic only, not for a systemd user
+  oneshot.
+  The user also reported that the scratch-config diagnostics matched expected
+  behavior and that the original JARVIS voice worked. No exact outputs were
+  supplied for the scratch-config checks.
+  The user reported that the graphical login greeting did not work and
+  explicitly withdrew it from acceptance. It did not pass and will not be
+  debugged. See [how to back up the autostart link](../README.md#back-up-the-withdrawn-login-autostart-link).
+- [x] Evening briefing: the user heard the original JARVIS voice at 18:30
+  without manual intervention. The user-supplied systemd journal records
+  a start at 18:30:00 and finish at 18:30:09, with 7.240 seconds of CPU time,
+  9.098 seconds of wall-clock time, and 187.7 MiB peak memory. This was
+  [one real service run](phase-3-verification.md#live-evening-briefing),
+  separate from the isolated resource samples.
+- **Morning briefing:** The timer remains available and automated verification
+  passed. The user waived live verification because they rarely use it in the
+  morning; this is not a live pass.
+
+**Status: closed under the [user's revised criteria](phase-3-verification.md#phase-3-closeout).**
 
 ### v0.2 Phase 4: Lightweight system alerts
 
-- **Acceptance:** Offer opt-in alerts for low battery, charging-state changes,
-  high CPU temperature, and low free space on `/`. Use configurable thresholds
+**Status: withdrawn by the user, not completed.** Phase numbering is unchanged.
+Do not add periodic monitoring, polling, an alert timer, or a background
+process. Automatic battery, charging-state, temperature, and storage alerts
+are out of scope.
+Manual health information and existing scheduled briefings remain unchanged.
+
+- **Former proposal (historical):** Offer opt-in alerts for low battery,
+  charging-state changes, high CPU temperature, and low free space on `/`.
+  Use configurable thresholds
   where applicable, track recovery so a later recurrence can alert, and apply
   cooldowns and Phase 2 controls. Unknown data must not create an alert or
   falsely clear one. Use short-lived, lightweight checks.
-- **Risk:** Noisy readings can cause flapping; missing sensors or battery data
-  can look like recovery if unknown is mistaken for normal.
-- **Verify:** Use fixture sequences for all four alerts, threshold crossings,
-  recovery and recurrence, cooldowns, charging transitions, and unknown or
-  intermittent readings. Confirm checks exit without leaving a worker running.
+- **Former risk assessment:** Noisy readings can cause flapping; missing
+  sensors or battery data can look like recovery if unknown is mistaken for
+  normal.
+- **Former verification plan (not run):** Use fixture sequences for all four
+  alerts, threshold crossings, recovery and recurrence, cooldowns, charging
+  transitions, and unknown or intermittent readings. Confirm checks exit
+  without leaving a worker running.
 
-### v0.2 Phase 5: Keyboard push-to-talk
+### v0.2 Phase 5: Interactive `jarvis chat`
 
-- **Acceptance:** A keyboard shortcut starts one bounded capture, with no idle
-  listener. Evaluate Vosk + SoundDevice on Python 3.14/Linux/PipeWire before
-  choosing a recognizer and capture path; do not assume compatibility. Allow
-  only `status`, `health`, `briefing`, `battery`, `temperature`, `memory`,
-  `storage`, and `time`, using existing offline Piper for replies. No LLM,
-  cloud, or execution of shell or arbitrary commands from speech. Release the
-  microphone and recognizer on success, timeout, unknown input, or error.
-- **Risk:** Python or audio-stack incompatibility may block the feature; false
-  matches and leaked capture resources can compromise usability and privacy.
-- **Verify:** In the approved phase, establish offline compatibility, exercise
-  the full allowlist and reject other input, and check resource release on every
-  exit path. Confirm no capture while idle.
+**Status: typed chat and its extension verified offline; partial live results
+reported by the user. Remaining manual checks are pending.**
+Offline recognition and the former push-to-talk proposal are on indefinite hold,
+not completed, because the built-in microphone performs poorly. The
+[offline speech compatibility assessment](offline-speech-assessment.md) is
+accepted as research only, not a dependency decision or compatibility result.
+It records the user's USB source-identification observations and a proposed
+metadata-only recognizer preflight. Neither resumes push-to-talk or approves
+capture.
+Gmail and other external integrations remain postponed and outside Phase 5 scope.
+
+- **Acceptance:** `jarvis chat` opens a foreground terminal prompt. Each line
+  matches a fixed command or alias after trimming whitespace and ignoring
+  case. Allow only `status`, `health`, `briefing`, `battery`, `temperature`,
+  `memory`, `storage`, `time`, `help`, and `exit`. Example aliases: `temp` for
+  `temperature`, `ram` for `memory`, `disk` for `storage`, `?` for `help`, and
+  `quit` for `exit`. Match the entire line; no fuzzy matching or inferred
+  intent.
+- `help` lists the accepted inputs. Unsupported input gets a clear rejection
+  pointing to `help`, with no report or speech, and the prompt remains open.
+  `exit`, EOF, and Ctrl+C at the prompt end the session without a traceback.
+  Ctrl+C during speech cancels the reply without fallback and returns to the prompt.
+- Reuse existing on-demand reporting for the full reports and focused metric
+  or local-time replies. Print text first; reuse the existing optional local
+  Piper speech path and its controls. No shell evaluation or arbitrary command
+  execution, LLM, microphone capture, new dependencies, models, or services.
+- **Risk:** Loose matching could dispatch unintended actions; interruption
+  during speech could leave resources running if it bypasses existing cleanup.
+- [x] Offline acceptance: every query and alias, help, blank and rejected
+  input, on-demand readings and local time, unavailable values, text-first
+  speech, voice off, mute and busy-lock skips, prompt exit, and return to the
+  prompt after interrupted speech. The cancellation test injected
+  `KeyboardInterrupt` at the playback boundary and saw `piper`, `pw-play`,
+  `piper`, `pw-play` across two replies, with no fallback.
+- [ ] Remaining user-only [manual terminal and audible playback checks](../README.md#manual-chat-verification-v02-phase-5).
+- [x] Offline extension acceptance: exact local-time launch greeting, optional preferred
+  address in spoken summaries, and a persistent default-enabled master switch.
+  Verify gating of chat, automatic dispatch, and new speech stages; verify no
+  change to one-shot text reports, existing preferences/history, or timer windows.
+
+#### Phase 5 verification record
+
+The initial run stopped on a host-timezone assertion. Corrective attempt 1
+stubbed the result of local-time conversion and then stopped on a recursive
+playback mock. Corrective attempt 2 restored the original playback function
+for the cancellation test while `_run` remained mocked. Production code,
+config, and timers were unchanged by the corrections.
+
+**Lesson:** Stub the result after timezone conversion, and save the original callable before patching it if a test needs to delegate to it.
+
+Run from the repository root after corrective attempt 2:
+
+```sh
+env -i /usr/sbin/python -I -S -B - <<'PY'
+import os
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import ModuleType
+
+
+def unexpected(*args, **kwargs):
+    raise AssertionError('unmocked metric backend call')
+
+
+psutil = ModuleType('psutil')
+psutil.Error = type('Error', (Exception,), {})
+for name in ('cpu_percent', 'sensors_temperatures', 'virtual_memory', 'sensors_battery',
+             'disk_usage', 'net_if_stats', 'net_if_addrs'):
+    setattr(psutil, name, unexpected)
+sys.modules['psutil'] = psutil
+sys.path.insert(0, str(Path('src').resolve()))
+with TemporaryDirectory(dir=Path('tests').resolve(), prefix='.phase5-suite-') as directory:
+    base = Path(directory)
+    os.environ.update(HOME=directory, XDG_CONFIG_HOME=str(base / 'config'),
+                      XDG_STATE_HOME=str(base / 'state'), TMPDIR=directory, PATH=directory)
+    for pattern in ('test_chat.py', 'test_*.py'):
+        print(f'=== discovery {pattern} ===', flush=True)
+        suite = unittest.TestLoader().discover('tests', pattern=pattern)
+        result = unittest.TextTestRunner(verbosity=2, failfast=True).run(suite)
+        if not result.wasSuccessful() or not result.testsRun:
+            raise SystemExit(1)
+PY
+```
+
+| Discovery target | Result |
+|---|---|
+| `test_chat.py` | 9 tests in 0.096s, `OK` |
+| `test_*.py` | 83 tests in 5.033s, `OK` |
+
+The runner exited 0. It used project-local scratch paths, a fake metrics
+backend, mocked desktop queries, and mocked or fake speech tools. No live
+reports, device checks, or playback were run.
+
+#### Phase 5 extension verification
+
+The initial extension run stopped after 23 tests (`NameError`: missing
+`ConfigError` import in the new validation test). Corrective attempt 1 added
+only that import. **Lesson:** Import the exact exception named in negative-path assertions so the test can reach the behavior it is meant to verify.
+
+Run from the repository root using the `env -i /usr/sbin/python -I -S -B -`
+heredoc above, replacing its `for pattern` line and the two lines immediately
+below it with:
+
+```python
+    focused = ('test_chat.py', 'test_cli_config.py', 'test_schedule.py', 'test_speech_controls.py', 'test_voice.py')
+    for patterns in (focused, ('test_*.py',)):
+        print(f'=== discovery {", ".join(patterns)} ===', flush=True)
+        suite = unittest.TestSuite(unittest.TestLoader().discover('tests', pattern=p) for p in patterns)
+```
+
+The runner exited 0: **69 focused tests in 3.722s** and **94 full tests in
+5.873s**, both `OK`. The focused suite verified:
+
+- The greeting printed once at fixed local-time boundaries and flushed before
+  optional speech. Custom address stayed out of factual report text, invalid
+  addresses were rejected, and failed or cancelled speech left chat usable.
+- The disabled morning trigger and its preflight skipped without probing,
+  reporting, speaking, or writing history. Enable was silent; after the
+  slot expired, it stayed skipped, and a later eligible evening slot spoke
+  normally through the mock.
+- Repeated master controls preserved the fixture's mute and gaming markers,
+  announcement history, and config. An open chat refused the next query after
+  disable; one-shot manual reports stayed text-only. A separate fixture
+  process disabled during fake synthesis without stopping it, and the next
+  playback stage did not start. A mocked synthesis failure also did not
+  fall back after disable.
+
+No live report, audio, device, config, timer, or persistent state changes were
+used for this automated verification.
+
+#### Phase 5 user observations
+
+The user reported that `disable` suppressed speech while manual reports
+remained available, `enable` restored spoken responses, and the greeting
+correctly said “sir.” This is partial live evidence, not a full manual pass.
+
+The following were not independently reported live: a custom address; the
+exact greeting transitions at 12:00 and 18:00; shared state across terminals;
+scheduled suppression and no catch-up after re-enabling; preservation of
+mute and gaming settings; interactive prompt behavior and cancellation
+(including return to the prompt without fallback); and whether the greeting
+and reports appeared before speech. The offline results above remain
+separate from these outstanding live checks.
 
 ### v0.2 Phase 6: Optional JARVIS wake word
 
-- **Acceptance:** Keep wake mode separate from scheduled-only mode and disabled
-  by default. Evaluate OpenWakeWord or suitable offline alternatives before
-  selecting one. A wake match opens one bounded window for one predefined Phase 5
-  command, then returns to wake standby; reset after timeout or error. Prevent
-  any Jarvis speech (including CLI replies, greetings, and alerts) from
-  self-triggering wake or command recognition, including buffered playback.
+**Status: on indefinite hold, not completed.** The built-in microphone performs poorly,
+so Phase 6 is not active. No wake listener or model is selected or approved.
+
+- **Former proposal (historical):** Keep wake mode separate from scheduled-only
+  mode and disabled by default. Evaluate OpenWakeWord or suitable offline
+  alternatives before selecting one. A wake match opens one bounded window for
+  one predefined system query, then returns to wake standby; reset after timeout
+  or error. Prevent any Jarvis speech (including CLI replies and scheduled
+  briefings) from self-triggering wake or command recognition, including
+  buffered playback.
 - **Risk:** False wakes, speech feedback, and always-on capture cost make this
   unsuitable as the default.
-- **Verify:** Check that default and scheduled-only modes never start the
-  listener. In opt-in mode, exercise valid wakes, unrelated speech, playback
-  from each speech path, and timeout/error recovery; confirm at most one
-  allowlisted command per wake.
+- **Former verification plan (not run):** Check that default and scheduled-only
+  modes never start the listener. In opt-in mode, exercise valid wakes,
+  unrelated speech, playback from each speech path, and timeout/error recovery;
+  confirm at most one allowlisted command per wake.
 
 ### v0.2 Phase 7: Performance and reliability
+
+**Status: offline reliability verification recorded; live checks remain open.**
+Preserve Piper, chat, the master switch, personality, briefings, configuration,
+and timers. The foreground terminal control center below was separately approved.
 
 - **Acceptance:** Scheduled-only mode has near-zero dedicated idle RAM by
   keeping no persistent Jarvis process. Provisional memory targets are
   **<60 MB peak for system checks**, **<500 MB peak for Piper synthesis**, and
-  **<150 MB idle for the optional wake listener**. Check for stuck resources
-  and regressions; record any target miss rather than claiming success.
+  **<150 MB idle for the optional wake listener** (only if Phase 6 is
+  resumed). Check for stuck resources and regressions; record any target miss
+  rather than claiming success.
 - **Risk:** Parent-only memory figures can hide child-process peaks; background
   activity, power settings, and game workload can distort comparisons.
-- **Verify:** After the gates, capture a baseline early, before changing the
-  launcher, and measure throughout later phases. On the user's Ryzen 5
-  3500U/Vega 8/24 GB machine, use matched workloads to compare CPU use, memory
-  including child processes, latency, battery usage, and gaming impact (such as
-  frame times). Record conditions, methods, and observed results only; no
-  performance results are available in this plan.
+- **Offline evidence:** The [Phase 7 verification record](phase-7-verification.md)
+   records 94 passing regressions, scheduled suppression samples, and resource
+   samples for mocked system checks and fake speech processes. Ten isolated
+   chat sessions also measured startup, idle RSS/CPU, and fixture reply
+   latency, and passed normal exit cleanup checks. These support
+  fixture reliability only; neither real memory target is closed. The timer
+  and oneshot design needs no resident Jarvis process between triggers; idle
+  RAM was not measured.
+- [ ] Real workload verification, pending separate user-only checks on the
+  Ryzen 5 3500U/Vega 8/24 GB target: use matched workloads to measure system
+  checks and Piper synthesis, latency, CPU and concurrent parent-plus-child
+  memory, scheduled-only idle usage, battery use and gaming impact (e.g. frame
+  times). The earlier launcher startup samples and single historical evening
+  service run are not a matched baseline. The wake target is not applicable
+  while Phase 6 is on hold.
+- [ ] Live missed-slot-after-resume reliability check: confirm that resuming
+  after the eligible slot window does not play a stale briefing. Deferred from
+  Phase 3; not yet live-verified and not a Phase 3 closeout gate.
+
+#### Terminal control center (approved)
+
+- **Acceptance:** `jarvis tui` uses stdlib curses for the JARVIS banner,
+  grouped keyboard controls, configured briefing times, and all eight
+  on-demand reports with text before optional speech. Escape returns to the
+  menu. It supports small/resize layouts, does not poll, and keeps `jarvis chat`
+  separate.
+- [x] Offline acceptance: 6 focused TUI tests and 100 full regression tests
+  passed. Focused selection used
+  `unittest.defaultTestLoader.testNamePatterns = ['*.TuiTests.*']` with the
+  isolated `phase3_fixture` runner. Full discovery used
+  `env -i /usr/sbin/python -I -S -B tests/phase3_fixture.py tests`.
+- [x] Live TUI acceptance: the user reported testing the interface and
+  confirmed it worked. No per-action log was supplied; this does not close
+  the separate live chat or Phase 7 reliability checks.
+
+### v0.2 release status
+
+The [changelog](../CHANGELOG.md) and [GitHub release checklist](v0.2-release.md)
+document the release scope. The latest recorded regression run passed 100
+tests; it was not rerun for the documentation pass. The Phase 5 manual
+checklist and the Phase 7 live workload and missed-slot checks remain open.
+Login greetings and periodic alerts were withdrawn. Recognition, push-to-talk,
+and wake word remain on indefinite hold; Gmail and other external integrations
+remain postponed. No tag or GitHub release has been created by this pass.

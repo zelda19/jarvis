@@ -16,6 +16,4 @@ login_greeting = false
 # Opt-in local times; install matching OnCalendar timer drop-ins (see README).
 # morning = "08:00"
 # evening = "18:30"
-# Exact, case-sensitive positive blockers for the focused Niri window.
-# game_app_ids = ["com.example.Game"]
-# game_process_names = ["game-bin"]
+# Use `jarvis gaming on` to block automatic speech and `jarvis gaming off` to remove it.

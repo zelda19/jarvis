@@ -30,11 +30,28 @@ The primary user is the operator of an Arch Linux laptop with a Ryzen 5 3500U, V
 - All speech shares a nonblocking inter-process lock across synthesis, playback, and fallback. The user can mute/unmute future speech without editing config and cancel foreground speech with Ctrl+C.
 - No new dependencies, background worker, desktop probing, scheduling, global listener, or microphone.
 
-## v0.2 Phase 3: Login and scheduled briefings
-- An independent graphical login opt-in and two optional local briefing times use short-lived user services, not shell startup or a Jarvis daemon.
-- Apply Phase 2 controls, coalesce nearby login and timer attempts, and skip stale triggers. Unknown or unsupported desktop signals mean silent, not all-clear.
+## v0.2 Phase 3: Scheduled briefings
+- Two optional local briefing times (morning and evening) use short-lived systemd user services, not shell startup or a Jarvis daemon.
+- The user withdrew the graphical login greeting after reporting that it did not work. It is outside Phase 3 acceptance, not a pass, and will not be debugged as part of this phase. The existing implementation is unchanged.
+- Automatic speech (`announce` and `scheduled`) requires a fresh logind observation of the active local graphical user session with an explicit unlocked hint. Missing, stale, or invalid required evidence stays silent.
+- Do not query the compositor or block on fullscreen state. `jarvis gaming on/off` adds/removes a persistent automatic-only blocker; `off` does not bypass any other gate. Manual reports and configured speech are unaffected by gaming mode.
+- Preserve opt-in, quiet hours, mute, cooldowns, deduplication, the shared speech lock and eligibility rechecks. Coalesce nearby triggers and skip stale triggers.
 - Describe compatibility and policy skips without retaining or printing window titles, session details, or spoken content.
-- Check logind/Niri compatibility without enabling a trigger. Exact configured game app IDs or process names may block; a nonmatch, window geometry, or `LockedHint=no` must not count as all-clear.
+- Allow a read-only logind check without opting in or enabling a trigger.
+
+## v0.2 Phase 5: Interactive `jarvis chat`
+- Provide a foreground terminal prompt for a fixed set of local system queries: `status`, `health`, `briefing`, `battery`, `temperature`, `memory`, `storage`, and `time`. Accept only those queries, `help`, `exit`, and fixed aliases. `help` lists accepted inputs; reject unsupported input clearly without dispatch.
+- Show and flush replies as text first, with existing opt-in local speech. Leave cleanly on `exit`, EOF, or Ctrl+C at the prompt. Ctrl+C during speech cancels that reply without fallback and returns to the prompt.
+- Each enabled chat prints and flushes one greeting before optional speech: “Good morning/afternoon/evening, sir. How may I assist you?” Use local time with boundaries at 12:00 and 18:00. The preferred address defaults to `sir`; use it once in a spoken report summary without altering factual report text.
+- The default-enabled `enable`/`disable`/`state` master switch persists independently of configuration and other state. Disabled chat does not greet or dispatch; automatic announcements and scheduled briefings skip; manual reports remain text-only. Recheck open chat and each new speech stage. Disabling does not stop running playback, and enabling neither speaks nor replays missed announcements.
+- No saved transcript, shell evaluation, LLM, microphone input, or new dependencies, models, or services. Offline speech recognition, push-to-talk, and Phase 6 wake-word support are on indefinite hold, not completed. USB source identification remains [research only](offline-speech-assessment.md); it does not authorize capture or establish recognition compatibility. See the [Phase 5 roadmap](06-plan.md#v02-phase-5-interactive-jarvis-chat).
+
+## Terminal control center
+- `jarvis tui` is a foreground keyboard interface for existing master, mute,
+  and gaming controls, configured briefing times, and all eight on-demand
+  system reports. Reports display before optional speech; Escape returns
+  to the menu. `jarvis chat` remains separate. No polling, timer changes, or services.
 
 ## Exclusions (out of scope)
 - Weather, Gmail, external calendars, tasks or SQLite, general-purpose timers, LLM integration, GUI, Docker, and speech recognition are excluded from the v0.1 MVP.
+- Gmail and other external integrations remain postponed.

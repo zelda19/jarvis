@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -7,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from jarvis.cli import main
-from jarvis.config import Settings, load_settings
+from jarvis.config import ConfigError, Settings, load_settings
 
 
 class CliConfigTests(unittest.TestCase):
@@ -82,7 +83,7 @@ class CliConfigTests(unittest.TestCase):
             ('[voice]\nenabled = "yes"', "voice.enabled must be true or false"),
             ('[voice]\npiper_model = " "', "voice.piper_model must be a non-empty file path"),
             ("[voice]\nenabeld = true", "only accepts enabled and piper_model"),
-            ("[unsupported]", "only [voice], [announcements], and [schedule]"),
+            ("[unsupported]", "only [voice], [announcements], [schedule], and [personality]"),
             ("announcements = true", "[announcements] must be a table"),
             ('[announcements]\nenabled = "yes"', "enabled must be true or false"),
             ('[announcements]\nquiet_start = "22:00"', "must both be quoted HH:MM"),
@@ -101,6 +102,23 @@ class CliConfigTests(unittest.TestCase):
                 self.assertIn(str(path), errors.getvalue())
                 self.assertIn(message, errors.getvalue())
                 self.assertNotIn("Traceback", errors.getvalue())
+
+    def test_optional_preferred_address_and_validation(self):
+        self.assertEqual(load_settings(self.root / "missing.toml").address, "sir")
+        path = self.write_config(self.root / "custom.toml", '[personality]\naddress = "  Captain Reyes  "')
+        self.assertEqual(load_settings(path).address, "Captain Reyes")
+        for i, (content, message) in enumerate((
+            ('personality = true', "[personality]"),
+            ('[personality]\nunknown = true', "[personality]"),
+            ('[personality]\naddress = 2', "personality.address"),
+            ('[personality]\naddress = " "', "personality.address"),
+            ('[personality]\naddress = "Captain\\nReyes"', "personality.address"),
+            ('[personality]\naddress = "Captain\\u2028Reyes"', "personality.address"),
+        )):
+            with self.subTest(content=content):
+                invalid = self.write_config(self.root / f"invalid-{i}.toml", content)
+                with self.assertRaisesRegex(ConfigError, re.escape(message)):
+                    load_settings(invalid)
 
     def test_load_announcement_settings(self) -> None:
         path = self.write_config(

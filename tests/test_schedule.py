@@ -9,14 +9,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from jarvis import schedule
 from jarvis.cli import main
 from jarvis.config import ConfigError, Settings, load_settings
-from jarvis.schedule import Desktop, run
+from jarvis.desktop import Session
+from jarvis.schedule import run
 
 NOW = datetime(2026, 11, 25, 8, 0, 10)
 BOOT = 100_000_000_000
-DEFAULT_PROBE = schedule._desktop
 CONFIG = (
     '[voice]\nenabled = true\n[announcements]\nenabled = true\n'
     '[announcements.cooldowns]\nbriefing = 0\n'
@@ -39,8 +38,10 @@ class ScheduleTests(unittest.TestCase):
         self.enterContext(patch("jarvis.schedule._boot_id", return_value="fake-boot"))
         self.report = self.enterContext(patch("jarvis.schedule._briefing", return_value="Fake briefing."))
         self.audio = self.enterContext(patch("jarvis.speech.voice.speak"))
-        self.signal = Desktop(BOOT, False, False, False, BOOT - 1)
-        self.probe = self.enterContext(patch("jarvis.schedule._desktop", return_value=self.signal))
+        self.signal = Session("fixture", BOOT - 1)
+        self.probe = self.enterContext(patch("jarvis.schedule._desktop", side_effect=lambda *, login: (
+            self.signal if login or isinstance(self.signal, str) else replace(self.signal, login_ns=None)
+        )))
 
     def test_config_validation_and_independent_opt_in(self):
         self.assertEqual(run("login", replace(self.settings, login_greeting=False)), "login-disabled")
@@ -73,7 +74,7 @@ class ScheduleTests(unittest.TestCase):
         self.assertIsNone(run("evening", self.settings))
         self.assertEqual(self.audio.call_count, 2)
         self.assertEqual(self.report.call_count, 2)
-        self.assertEqual(self.audio.call_args.args[0], "Fake briefing.")
+        self.assertEqual(self.audio.call_args.args[0], "Fake briefing, sir.")
 
     def test_login_near_midnight_and_standalone(self):
         self.local.now.return_value = NOW.replace(hour=23, minute=59)
@@ -113,19 +114,13 @@ class ScheduleTests(unittest.TestCase):
 
     def test_fail_closed_for_unsupported_busy_missing_and_stale(self):
         for signal, reason in (
-            ("session-unsupported", "session-unsupported"),
             ("session-unavailable", "session-unavailable"),
-            (replace(self.signal, observed_ns=BOOT - 5_000_000_000), "session-stale"),
-            (replace(self.signal, observed_ns=BOOT + 1), "session-stale"),
-            (replace(self.signal, locked=True), "locked"),
-            (replace(self.signal, fullscreen=True), "fullscreen"),
-            (replace(self.signal, gaming=True), "gaming"),
-            (replace(self.signal, locked=None), "session-incomplete"),
-            (replace(self.signal, login_ns=None), "login-not-fresh"),
-            (replace(self.signal, login_ns=BOOT - 60_000_000_000), "login-not-fresh"),
+            ("session-stale", "session-stale"),
+            ("locked", "locked"),
+            ("login-not-fresh", "login-not-fresh"),
         ):
             with self.subTest(reason=reason):
-                self.probe.return_value = signal
+                self.signal = signal
                 self.assertEqual(run("login", self.settings), reason)
         self.report.assert_not_called()
         self.audio.assert_not_called()
@@ -156,12 +151,12 @@ class ScheduleTests(unittest.TestCase):
     def test_desktop_rechecked_under_lock_and_before_playback(self):
         def synthesize(_text, _model, _fd, ready):
             self.assertTrue(ready())
-            self.probe.return_value = replace(self.signal, fullscreen=True)
+            self.signal = Session("other")
             self.assertFalse(ready())
 
         self.audio.side_effect = synthesize
-        self.assertEqual(run("morning", self.settings), "fullscreen")
-        self.probe.return_value = self.signal
+        self.assertEqual(run("morning", self.settings), "session-changed")
+        self.signal = Session("fixture")
         self.assertEqual(run("morning", self.settings), "duplicate-or-cooldown")
 
     def test_cooldown_applies_across_slots(self):
@@ -181,15 +176,39 @@ class ScheduleTests(unittest.TestCase):
             self.report.assert_not_called()
         self.assertIsNone(run("morning", self.settings))
 
-    def test_cli_missing_socket_has_coarse_output_and_no_side_effects(self):
+    def test_cli_unavailable_session_has_coarse_output_and_no_side_effects(self):
         output = io.StringIO()
-        self.probe.side_effect = DEFAULT_PROBE
-        with redirect_stdout(output), patch.dict(os.environ, {}, clear=True):
+        self.signal = "session-unavailable"
+        with redirect_stdout(output):
             self.assertEqual(main(["--config", str(self.config), "scheduled", "login", "--check"]), 0)
             self.assertEqual(main(["--config", str(self.config), "scheduled", "morning"]), 0)
-        self.assertEqual(output.getvalue(), "scheduled: suppressed: niri-socket-unavailable\n" * 2)
+        self.assertEqual(output.getvalue(), "scheduled: suppressed: session-unavailable\n" * 2)
         self.assertFalse(self.state.exists())
         self.audio.assert_not_called()
+
+    def test_gaming_blocks_login_and_timer_before_probe_and_off_keeps_other_gates(self):
+        self.assertEqual(main(["gaming", "on"]), 0)
+        self.assertEqual(run("login", self.settings, check=True), "gaming")
+        self.assertEqual(run("morning", self.settings), "gaming")
+        self.probe.assert_not_called()
+        self.audio.assert_not_called()
+        self.report.assert_not_called()
+        self.assertFalse((self.state / "history.json").exists())
+        self.assertEqual(main(["gaming", "off"]), 0)
+        self.signal = "locked"
+        self.assertEqual(run("morning", self.settings, check=True), "locked")
+        self.signal = Session("fixture", BOOT - 1)
+        self.assertIsNone(run("morning", self.settings, check=True))
+        self.assertFalse((self.state / "speech.lock").exists())
+
+    def test_gaming_rechecked_after_synthesis(self):
+        def synthesize(_text, _model, _fd, ready):
+            self.assertTrue(ready())
+            self.assertEqual(main(["gaming", "on"]), 0)
+            self.assertFalse(ready())
+
+        self.audio.side_effect = synthesize
+        self.assertEqual(run("morning", self.settings), "gaming")
 
     def test_cli_redacts_scheduled_config_error(self):
         self.config.write_text("[private-content")
@@ -197,6 +216,24 @@ class ScheduleTests(unittest.TestCase):
         with redirect_stderr(errors):
             self.assertEqual(main(["--config", str(self.config), "scheduled", "login", "--check"]), 2)
         self.assertEqual(errors.getvalue(), "scheduled: suppressed: invalid-config\n")
+
+    def test_master_disable_skips_slot_and_enable_does_not_catch_up(self):
+        self.enterContext(patch("jarvis.speech.time.time", return_value=100_000))
+        self.assertEqual(main(["disable"]), 0)
+        self.assertEqual(run("morning", self.settings, check=True), "jarvis-disabled")
+        self.assertEqual(run("morning", self.settings), "jarvis-disabled")
+        self.probe.assert_not_called()
+        self.report.assert_not_called()
+        self.audio.assert_not_called()
+        self.assertFalse((self.state / "history.json").exists())
+        self.local.now.return_value = NOW.replace(minute=1, second=0)
+        self.assertEqual(main(["enable"]), 0)
+        self.assertEqual(run("morning", self.settings), "outside-slot-window")
+        self.report.assert_not_called()
+        self.audio.assert_not_called()
+        self.local.now.return_value = NOW.replace(hour=18, minute=30, second=0)
+        self.assertIsNone(run("evening", replace(self.settings, address="Captain Reyes")))
+        self.assertEqual(self.audio.call_args.args[0], "Fake briefing, Captain Reyes.")
 
 
 class IntegrationFilesTests(unittest.TestCase):

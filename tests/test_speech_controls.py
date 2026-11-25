@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,14 +15,10 @@ from unittest.mock import patch
 
 from jarvis.cli import main
 from jarvis.config import Settings
+from jarvis.desktop import Session
 from jarvis.speech import Announcement, speak
 
 TESTS = Path(__file__).resolve().parent
-BOOT_NS = 10_000_000_000
-
-
-def session(stamp: int, **flags: object) -> str:
-    return json.dumps({"observed_ns": stamp, "gaming": False, "fullscreen": False, "locked": False} | flags)
 
 
 class PolicyTests(unittest.TestCase):
@@ -35,31 +31,62 @@ class PolicyTests(unittest.TestCase):
         }))
         self.audio = self.enterContext(patch("jarvis.speech.voice.speak"))
         self.clock = self.enterContext(patch("jarvis.speech.time.time", return_value=100_000))
-        self.enterContext(patch("jarvis.speech.time.clock_gettime_ns", return_value=BOOT_NS))
+        self.session = self.enterContext(patch("jarvis.desktop.check", return_value=Session("fixture")))
         self.settings = Settings(voice_enabled=True, announcements_enabled=True, cooldowns={"briefing": 30})
 
-    def auto(self, key: str = "a", kind: str = "briefing", signal: str | None = None) -> None:
-        speak("Test", self.settings, Announcement(kind, key, session(BOOT_NS) if signal is None else signal))
+    def auto(self, key: str = "a", kind: str = "briefing") -> str | None:
+        return speak("Test", self.settings, Announcement(kind, key))
 
     def test_requires_both_opt_ins_and_no_state_when_disabled(self) -> None:
         for settings in (Settings(), Settings(True), Settings(announcements_enabled=True)):
-            speak("Test", settings, Announcement("briefing", "a", session(BOOT_NS)))
+            speak("Test", settings, Announcement("briefing", "a"))
+        self.session.assert_not_called()
         self.audio.assert_not_called()
         self.assertFalse(self.state.exists())
 
-    def test_session_suppresses_busy_unknown_incomplete_stale_and_future(self) -> None:
-        bad = ["", "{", "[]", " " * 513, session(BOOT_NS + 1), session(BOOT_NS - 5_000_000_000)]
-        bad += [session(BOOT_NS, **{flag: value})
-                for flag in ("locked", "gaming", "fullscreen") for value in (True, None, 0, "false")]
-        bad += [session(BOOT_NS).replace(', "locked": false', ""),
-                session(BOOT_NS).replace('"locked": false', '"locked": true, "locked": false')]
-        for signal in bad:
+    def test_session_suppresses_locked_unavailable_and_stale_evidence(self) -> None:
+        for signal in ("locked", "session-unavailable", "session-stale"):
             with self.subTest(signal=signal):
-                self.auto(signal=signal)
+                self.session.return_value = signal
+                self.assertEqual(self.auto(), signal)
                 self.audio.assert_not_called()
                 self.assertFalse(self.state.exists())
-        self.auto(signal=session(BOOT_NS - 4_999_999_999))
+        self.session.return_value = Session("fixture")
+        self.auto()
         self.audio.assert_called_once()
+
+    def test_gaming_is_idempotent_and_automatic_only_and_off_does_not_unmute(self):
+        config = self.root / "bad.toml"
+        config.write_text("[broken")
+        for _ in range(2):
+            self.assertEqual(main(["--config", str(config), "gaming", "on"]), 0)
+        self.assertEqual(self.auto(), "gaming")
+        self.session.assert_not_called()
+        self.audio.assert_not_called()
+        self.assertFalse((self.state / "history.json").exists())
+        speak("Manual", self.settings)
+        self.audio.assert_called_once()
+        self.assertEqual(main(["mute"]), 0)
+        for _ in range(2):
+            self.assertEqual(main(["--config", str(config), "gaming", "off"]), 0)
+        self.assertEqual(config.read_text(), "[broken")
+        self.assertEqual(self.auto(), "muted")
+        self.assertEqual(main(["unmute"]), 0)
+        self.assertIsNone(self.auto())
+        self.assertEqual(self.audio.call_count, 2)
+
+    def test_gaming_and_session_changes_rechecked_before_audio(self):
+        def synthesize(_text, _model, _fd, ready):
+            self.assertTrue(ready())
+            self.assertEqual(main(["gaming", "on"]), 0)
+            self.assertFalse(ready())
+            self.assertEqual(main(["gaming", "off"]), 0)
+            self.session.return_value = Session("other")
+            self.assertFalse(ready())
+
+        self.audio.side_effect = synthesize
+        self.assertEqual(self.auto(), "session-changed")
+        self.assertEqual(self.auto(), "duplicate-or-cooldown")
 
     def test_quiet_hours_are_local_with_inclusive_start_and_exclusive_end(self) -> None:
         for start, end, cases in (
@@ -111,7 +138,7 @@ class PolicyTests(unittest.TestCase):
         config.write_text("[voice]\nenabled = true\n[announcements]\nenabled = true\n")
         with redirect_stderr(errors):
             self.assertEqual(main(["--config", str(config), "announce", "briefing", "a", "Test",
-                                   "--session-json", session(BOOT_NS)]), 0)
+                                   "--session-json", '{"fullscreen":null}']), 0)
         self.assertIn("invalid announcement history", errors.getvalue())
         self.assertEqual(path.read_text(), "invalid")
         self.audio.assert_not_called()
@@ -141,6 +168,37 @@ class PolicyTests(unittest.TestCase):
                 self.assertTrue((self.root / "home/.local/state/jarvis/muted").is_file())
                 self.assertEqual(main(["unmute"]), 0)
 
+    def test_master_controls_are_persistent_idempotent_and_independent(self):
+        config = self.root / "invalid.toml"
+        config.write_text("[broken")
+        self.assertIsNone(self.auto("kept"))
+        history = self.state / "history.json"
+        before = history.read_bytes()
+        self.audio.reset_mock()
+        self.session.reset_mock()
+        output = io.StringIO()
+        with redirect_stdout(output):
+            for command in ("state", "enable", "disable", "disable", "state",
+                            "mute", "unmute", "mute"):
+                self.assertEqual(main(["--config", str(config), command]), 0)
+            self.assertEqual(main(["gaming", "on"]), 0)
+            self.assertEqual(self.auto("skipped"), "jarvis-disabled")
+            self.assertEqual(main(["enable"]), 0)
+            self.assertEqual(main(["enable"]), 0)
+            self.assertEqual(main(["state"]), 0)
+        self.assertEqual(output.getvalue(), "enabled\ndisabled\nenabled\n")
+        self.assertFalse((self.state / "disabled").exists())
+        self.assertTrue((self.state / "muted").exists())
+        self.assertTrue((self.state / "gaming").exists())
+        self.assertEqual(history.read_bytes(), before)
+        self.assertEqual(config.read_text(), "[broken")
+        self.audio.assert_not_called()
+        self.session.assert_not_called()
+        self.assertEqual(main(["unmute"]), 0)
+        self.assertEqual(self.auto("kept"), "gaming")
+        self.assertEqual(main(["gaming", "off"]), 0)
+        self.assertEqual(self.auto("kept"), "duplicate-or-cooldown")
+
 
 # No actual synthesis, playback, desktop backend, or report collection.
 FAKE_TOOL = '''
@@ -169,6 +227,13 @@ cli._dispatch = report
 raise SystemExit(main())
 '''
 
+AUTO = '''
+from jarvis import desktop
+from jarvis.cli import main
+desktop.check = lambda: desktop.Session("fixture")
+raise SystemExit(main())
+'''
+
 
 class ProcessTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -194,11 +259,8 @@ class ProcessTests(unittest.TestCase):
         }
 
     def launch(self, key: str, *, manual: bool = False, hold: str = "") -> subprocess.Popen:
-        args = ["status"] if manual else [
-            "announce", "briefing", key, "Test",
-            "--session-json", session(time.clock_gettime_ns(time.CLOCK_BOOTTIME)),
-        ]
-        runner = ["-c", MANUAL] if manual else ["-m", "jarvis.cli"]
+        args = ["status"] if manual else ["announce", "briefing", key, "Test"]
+        runner = ["-c", MANUAL if manual else AUTO]
         env = self.env | {"HOLD": hold, "READY": str(self.root / key), "RELEASE": str(self.root / f"{key}.go")}
         child = subprocess.Popen(
             [sys.executable, "-B", "-S", *runner, "--config", str(self.config), *args],
@@ -257,6 +319,24 @@ class ProcessTests(unittest.TestCase):
                 self.complete(self.launch(f"after-{tool}", manual=True))
                 self.assertEqual(self.trace.read_text().splitlines(),
                                  expected + (["espeak-ng"] if tool == "espeak-ng" else ["piper", "pw-play"]))
+
+    def test_other_process_can_disable_during_synthesis_without_stopping_it(self):
+        child = self.launch("in-flight", manual=True, hold="piper")
+        self.wait_ready("in-flight")
+        for command in ("disable", "state", "enable"):
+            result = subprocess.run(
+                [sys.executable, "-BS", "-m", "jarvis.cli", command],
+                cwd=self.root, env=self.env, capture_output=True, text=True, timeout=5,
+            )
+            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                             (0, "disabled\n" if command == "state" else "", ""))
+            if command == "disable":
+                self.assertIsNone(child.poll())
+                (self.root / "in-flight.go").touch()
+                self.assertEqual(self.complete(child)[0], "Full manual report\n")
+            self.assertEqual(self.trace.read_text().splitlines(), ["piper"])
+        self.complete(self.launch("new", manual=True))
+        self.assertEqual(self.trace.read_text().splitlines(), ["piper", "piper", "pw-play"])
 
     def test_killed_parent_cannot_release_lock_while_fallback_is_playing(self) -> None:
         self.model.unlink()

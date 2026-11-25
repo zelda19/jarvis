@@ -77,6 +77,8 @@ def _speak_with_piper(text: str, model: Path | None, lock_fd: int, ready: Callab
         piper = shutil.which(str(Path(sys.prefix) / "bin" / "piper")) or piper
     with TemporaryDirectory(prefix="jarvis-voice-") as directory:
         audio = str(Path(directory) / "briefing.wav")
+        if not ready():
+            return
         _run([piper, "--model", str(model.absolute()), "--output_file", audio], lock_fd, text)
         if ready():
             _run(["pw-play", audio], lock_fd)
@@ -84,8 +86,6 @@ def _speak_with_piper(text: str, model: Path | None, lock_fd: int, ready: Callab
 
 def speak(text: str, model: Path | None, lock_fd: int, ready: Callable[[], bool]) -> None:
     """Try Piper then eSpeak NG under the caller's lock, rechecking before audio."""
-    if not ready():
-        return
     try:
         _speak_with_piper(text, model, lock_fd, ready)
         return

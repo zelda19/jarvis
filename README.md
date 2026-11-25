@@ -1,8 +1,13 @@
 # Jarvis
 
 Jarvis is an on-demand system reporter for Arch Linux. It takes one local
-snapshot per command, with no background monitoring or internet probes.
-All three commands print a full report and can optionally speak a short summary offline.
+snapshot per system query, with no background monitoring or internet probes.
+Use a standalone report, type queries in `jarvis chat`, or open the keyboard
+control center with `jarvis tui`. All three can optionally speak a short
+summary offline. Morning and evening briefings are opt-in.
+
+**v0.2:** [Changelog](CHANGELOG.md) · [GitHub release checklist](docs/v0.2-release.md)
+· [Roadmap and verification](docs/06-plan.md#v02-release-status)
 
 ## Install the launcher in Fish
 
@@ -10,7 +15,7 @@ From the project root, use the Python in the venv where Jarvis is already
 installed. For the verified `~/.venv` installation:
 
 ```fish
-cd /home/ame/Projects/jarvis
+# Run from the checkout root.
 ~/.venv/bin/python -I -B setup-local.py launcher
 ```
 
@@ -43,10 +48,99 @@ verify the installed entry point still works and inspect the old link first.
 | `jarvis status` | CPU usage and temperature, RAM usage, battery percentage and charging state, free space on `/`, uptime, and local network interface status (not internet connectivity). |
 | `jarvis health` | Warnings supported by available readings, with unavailable readings listed separately. |
 | `jarvis briefing` | A system-only greeting, local time, warnings, and system readings. |
+| `jarvis chat` | A foreground keyboard prompt for the three reports, focused readings, and local time. |
+| `jarvis tui` | Foreground controls, configured briefing times, and all eight system reports with optional speech. |
+| `jarvis disable` / `jarvis enable` / `jarvis state` | Quietly block or restore chat and new speech; `state` prints `enabled` or `disabled`. |
 | `jarvis mute` / `jarvis unmute` | Silence future speech or restore configured speech without editing TOML. |
-| `jarvis announce KIND EVENT_ID TEXT [--session-json JSON]` | Try one opt-in automatic announcement. Does not collect metrics or start a scheduler. |
-| `jarvis scheduled {login,morning,evening} --check` | Check a Phase 3 trigger without speaking, collecting metrics, or writing state. |
-| `jarvis scheduled --desktop-check` | Check logind/Niri compatibility without a trigger, opt-in, speech, or state access. |
+| `jarvis announce KIND EVENT_ID TEXT` | Try one opt-in automatic announcement. Does not collect metrics or start a scheduler. |
+| `jarvis gaming {on,off}` | Add or remove a persistent blocker for automatic speech only. |
+| `jarvis scheduled {morning,evening} --check` | Check a scheduled briefing without speaking, collecting metrics, or writing state. |
+| `jarvis scheduled --desktop-check` | Check logind session eligibility without a trigger, opt-in, speech, or state access. |
+
+## Terminal control center
+
+Run `jarvis tui` in an interactive terminal. Use **Up/Down** and **Enter**
+to select a system report, toggle master, mute, or gaming mode, or open
+briefing settings. Reports display before speaking through the usual local
+voice path; voice off, mute, and master disable still silence playback.
+Use **Up/Down** to scroll a report and **Esc** to return to the menu.
+**R** reloads config and state and refreshes the open report silently.
+**Q** exits and restores the terminal. `jarvis chat` remains a separate command.
+
+Briefing times are **configured**, not a check of whether a systemd timer
+is active. Smaller terminals use a compact header and wrap report text.
+Control toggles share existing CLI state. Nothing is polled, and no timer
+or config is changed by the interface.
+
+## Typed chat
+
+Run `jarvis chat` with your usual configuration, or
+`jarvis --config config.example.toml chat` from the checkout for silent replies.
+Chat starts with one local-time greeting, such as
+“Good morning, sir. How may I assist you?” It switches to “Good afternoon” at
+noon and “Good evening” at 18:00. The greeting is printed even with voice off.
+At `jarvis>`, type `help` (or `?`) to list every accepted input. For example:
+
+| Query | Example exact phrase |
+|---|---|
+| `status` | `show system status` |
+| `health` | `how healthy is my system` |
+| `briefing` | `give me a briefing` |
+| `battery` | `what's my battery percentage` |
+| `temperature` / `temp` | `what's the cpu temperature` |
+| `memory` / `ram` | `how much memory am i using` |
+| `storage` / `disk` | `how much storage is free` |
+| `time` | `what time is it` |
+
+Enter one whole line at a time. Case and surrounding whitespace do not
+matter; internal spacing and punctuation must match the listed input. Blank
+lines are ignored. Unsupported or compound lines get a hint, not a report
+or speech. Jarvis does not save a transcript. Unavailable readings stay
+unavailable; `time` reads the local clock without collecting metrics.
+
+Enter `exit` or `quit`, press Ctrl+D (EOF), or press Ctrl+C at the prompt to
+leave. During speech, Ctrl+C stops the reply without falling back and
+returns to `jarvis>` instead. Typed replies use the usual voice setting, mute
+marker, and speech lock.
+
+`jarvis disable` blocks new chat sessions and automatic announcements and
+scheduled briefings. An open chat checks again before dispatching a query;
+manual one-shot reports still print, without speech. Disabling does not stop
+audio already playing, but it blocks new synthesis, playback, or fallback
+stages when they next check the switch. `jarvis enable` removes only this
+blocker: it doesn't change mute, gaming mode, history, config or timers,
+play anything, or replay a missed briefing. The default is enabled.
+
+### Manual chat verification (v0.2 Phase 5)
+
+1. In Fish from the checkout, run `jarvis --config config.example.toml chat`.
+   Try `?`, `  BaTtErY  `, `what time is it`, a blank line, and `status; health`.
+   Expect the local-time greeting once, help, two silent text replies, no reply for the blank line, and one
+   rejection with the prompt still open. Check `quit`; in separate sessions
+   check Ctrl+D at an empty prompt and Ctrl+C at the prompt (no traceback).
+2. With your existing voice setup unmuted, run
+   `jarvis --config voice.toml chat`. The greeting should print before it is
+   spoken. Type `briefing`: the full report should appear before one concise
+   reply using “sir” (or your preferred address) once. Press Ctrl+C while it speaks;
+   expect no fallback and a new prompt. Type `time` and confirm it speaks
+   normally, then `exit`.
+3. To leave your persistent state untouched, run the following in Fish from
+   the checkout. Expect `disabled`, a chat refusal without a greeting, a
+   silent status report, and then `enabled` with no audio on enable.
+
+   ```fish
+   set -l chat_state (mktemp -d "$PWD/tests/manual-chat.XXXXXX")
+   test -n "$chat_state"; and begin
+       env XDG_STATE_HOME="$chat_state" jarvis disable
+       env XDG_STATE_HOME="$chat_state" jarvis state
+       env XDG_STATE_HOME="$chat_state" jarvis --config voice.toml chat
+       env XDG_STATE_HOME="$chat_state" jarvis --config voice.toml status
+       env XDG_STATE_HOME="$chat_state" jarvis enable
+       env XDG_STATE_HOME="$chat_state" jarvis state
+   end
+   ```
+
+   These user-only terminal and audio checks are pending.
 
 ## Configuration and optional voice
 
@@ -80,6 +174,15 @@ A missing selected config uses defaults (speech off), even if you passed an
 explicit path. Invalid configuration names the file and exits with code 2
 before producing a report.
 
+The optional `[personality]` table changes the form of address in the chat
+greeting and spoken report summaries. It does not change the text of reports.
+The default is `sir`. Use a nonblank, printable single-line string:
+
+```toml
+[personality]
+address = "Captain Reyes"
+```
+
 With `[voice] enabled = true`, `status`, `health`, and `briefing` each print and
 flush the full report before speaking once. Status speaks key readings,
 health speaks warnings or a qualified no-warning result, and briefing adds a
@@ -107,12 +210,13 @@ Jarvis tries `espeak-ng` on `PATH` with `en-gb`. Each tool invocation has a
 
 ## Announcement and speech controls
 
-Manual reports always print in full and are not subject to quiet hours, session
+Manual reports and typed replies are not subject to quiet hours, session
 checks, cooldown, or deduplication. `jarvis mute` applies to future manual and
 automatic speech across invocations, regardless of the selected config.
 `jarvis unmute` removes that override, but does not enable voice in TOML.
 To stop speech already running in your foreground terminal, press **Ctrl+C**.
-Jarvis stops and reaps its own current tool, does not fall back, and exits 130.
+Jarvis stops and reaps its own current tool without falling back. A one-shot
+command exits 130; `jarvis chat` returns to the prompt.
 There is no global shortcut, and mute does not stop an already-running tool.
 
 Automatic speech requires both `[voice] enabled = true` and `[announcements]
@@ -125,38 +229,46 @@ a new ID on each retry: the same `(kind, event ID)` is skipped for 24 hours.
 Up to 128 unexpired attempts are remembered; if full, automatic speech waits
 for an entry to expire. An admitted attempt counts even if it cannot play.
 
-`--session-json` accepts an observation from a **trusted local caller** that
-can verify the active session. Supply exactly `observed_ns` (Linux
-`CLOCK_BOOTTIME` in nanoseconds, sampled with the flags on the same boot)
-and the boolean flags `gaming`, `fullscreen`, and `locked`. All three must
-be explicitly `false`, with observation age under five seconds. Omit the
-observation if any answer is unknown; missing, malformed, stale, future or
-busy observations all stay silent. Jarvis checks again before playback and
-fallback; changes after audio starts are not monitored. There is no built-in
-desktop provider: running `announce` without a trusted observation is silent
-on every desktop. Do not pass guessed `false` flags in a real integration.
+Jarvis requires a fresh logind check of your active local graphical session
+(Wayland or X11) with `LockedHint=no`. Missing or invalid evidence stays
+silent. Jarvis rechecks before synthesis, playback, and fallback; it does
+not monitor changes after audio starts. No compositor or fullscreen state is
+queried. Use `jarvis gaming on` before gaming or whenever you want to silence
+only automatic speech, and `jarvis gaming off` to remove just that blocker.
+These commands do not edit TOML, affect manual reports, bypass other checks,
+or stop current playback.
+
+Migration: Remove `--session-json` from callers and `game_app_ids` /
+`game_process_names` from `[schedule]` at your convenience. The old flag
+and valid old lists are accepted but ignored, including old blocker values.
 
 Speech state uses `$XDG_STATE_HOME/jarvis/` (absolute paths only), or
-`~/.local/state/jarvis/`. It contains `muted`, `history.json` (and its
+`~/.local/state/jarvis/`. It contains `muted`, `gaming`, `history.json` (and its
 temporary staging file), and `speech.lock`. Use the same state location in
 all invocations; don't remove the lock file while any Jarvis is running.
+The master switch uses a separate `disabled` marker in that directory.
 History stores IDs, kinds and timestamps, not spoken text. Blocked
 announcements are silent no-ops (exit 0); invalid CLI/config input exits 2.
 
-## Graphical login and timed briefings (v0.2 Phase 3)
+## Timed briefings (v0.2 Phase 3)
 
-**Keep login hooks and timers disabled.** The Phase 3 desktop check can
-identify an active local logind Wayland session and use a session-bound Niri
-connection to identify a focused game. It cannot establish all-clear on the
-reported Niri version. Scheduled attempts therefore stay silent. Manual
-commands and voice configuration are unchanged.
+Eligibility uses logind, not Niri. The user reported that the graphical login
+greeting did not work and withdrew it from acceptance. Do not install or debug
+the login hook. If previously installed, [back up its autostart symlink](#back-up-the-withdrawn-login-autostart-link).
+
+Phase 3 is [closed under the user's revised criteria](docs/phase-3-verification.md#phase-3-closeout).
+The 18:30 evening briefing was verified live. The morning timer remains
+available and passed automated verification; live verification was waived,
+not passed. The live missed-slot-after-resume check remains open in Phase 7.
+Do not repeat the earlier diagnostics or change working timer state to retire
+the login hook.
 
 ### Install without activation
 
-In Fish, with the working `~/.local/bin/jarvis` launcher already set up:
+In Fish from the checkout root, with `~/.local/bin/jarvis` already set up:
 
 ```fish
-set -l project /home/ame/Projects/jarvis
+set -l project (pwd -P)
 env PYTHONDONTWRITEBYTECODE=1 "$HOME/.local/bin/jarvis" scheduled --help
 ```
 
@@ -173,16 +285,16 @@ if set -q XDG_CONFIG_HOME[1]; and test -n "$XDG_CONFIG_HOME"
 end
 set -l units "$cfg/systemd/user"
 mkdir -p "$units"
-for file in jarvis-briefing@.timer jarvis-briefing@.service jarvis-login.service
+for file in jarvis-briefing@.timer jarvis-briefing@.service
     ln -sT -- "$project/integrations/$file" "$units/$file"; or break
 end
 ```
 
 Run these blocks in the same Fish session. `ln` leaves existing destinations
 alone; stop on a collision and inspect it. The links require the checkout to
-stay in place. No login entry or timer is enabled by installing these files.
+stay in place. No timer is enabled by installing these files.
 
-### Configure login and times independently
+### Configure briefing times
 
 ```fish
 nano "$cfg/jarvis/config.toml"
@@ -195,14 +307,11 @@ subset of these keys; omission means off for that trigger:
 
 ```toml
 [schedule]
-login_greeting = false
 morning = "08:00"
 evening = "18:30"
 ```
 
-Change `login_greeting` to `true` only if you want the independent welcome
-message. To use login only, omit both times. To use timers only, leave login
-false. Each configured time must match its systemd drop-in. For example these
+Each configured time must match its systemd drop-in. For example these
 commands create the two drop-ins without overwriting existing files (`>?` is
 Fish's no-clobber output redirection). Use your own local `HH:MM` values and
 run only the pair(s) you enabled in TOML:
@@ -225,67 +334,59 @@ an on-time start by the calendar timer. Repeated local times use the same slot
 ID for that date. No persistence catch-up, wake request, or resident Jarvis
 process is configured.
 
-Login within five minutes either side of a configured time uses the same
-daily slot ID as that briefing (including across midnight; closest slot wins).
-The first admitted attempt wins, even if playback fails. Login outside these
-windows is deduplicated per fresh graphical session. All three triggers share
-the `briefing` cooldown and existing speech lock and mute state.
+Both timers share the `briefing` cooldown and existing speech lock and mute state.
 
 ### Read-only diagnostics (no activation or speech)
 
-**User-only acceptance:** Keep both timer instances and the login autostart
-hook disabled throughout. From the graphical Fish terminal, with the existing
-launcher pointing at this checkout, run:
+**Diagnostic reference:** The user already reported that the scratch-config
+diagnostics matched expectations. Do not repeat them for current acceptance or
+disable active timers to run this block.
+From the repo in a graphical Fish terminal, use the launcher pointing at
+this checkout. The following uses a new project-local scratch directory,
+no-clobber TOML, and isolated speech state. Run the block only if `mktemp`
+succeeds. No live config or state changes, metrics, or playback:
 
 ```fish
-env PYTHONDONTWRITEBYTECODE=1 "$HOME/.local/bin/jarvis" scheduled --desktop-check
-for trigger in login morning evening
-    env PYTHONDONTWRITEBYTECODE=1 "$HOME/.local/bin/jarvis" scheduled $trigger --check
+set -l scratch (mktemp -d "$PWD/tests/.phase3-manual.XXXXXX")
+set -l run env -u NIRI_SOCKET PYTHONDONTWRITEBYTECODE=1 XDG_STATE_HOME="$scratch/state" "$HOME/.local/bin/jarvis"
+$run --config "$scratch/probe.toml" scheduled --desktop-check
+printf '[voice]\nenabled = true\n[announcements]\nenabled = true\n[schedule]\nmorning = "%s"\n' (date +%H:%M) >? "$scratch/probe.toml"
+$run --config "$scratch/probe.toml" scheduled morning --check
+if $run gaming on; and $run gaming on
+    $run --config "$scratch/probe.toml" scheduled morning --check
+    $run --config "$scratch/probe.toml" announce phase3 manual-test 'This should stay silent.'
 end
+$run mute
+$run gaming off
+$run gaming off
+$run --config "$scratch/probe.toml" scheduled morning --check
+$run unmute
+$run --config "$scratch/probe.toml" scheduled morning --check
 ```
 
-`--check` evaluates a trigger and can exit before desktop observation (e.g.
-`login-disabled`, `slot-disabled`, `quiet-hours`, or `outside-slot-window`).
-`--desktop-check` evaluates desktop compatibility independently of enablement
-and timing. Neither command speaks, collects metrics, or writes state.
-Report only the fixed result codes:
+Expect `session-eligible` if logind reports the required unlocked session.
+Within the configured minute, the morning preflight should go from clear
+to `gaming`, then `muted` after gaming goes off, then clear again after
+unmute. If the minute rolls over, start with a new scratch directory.
+The `announce` test should be silent. If logind reports `locked`,
+`session-unavailable`, or `session-stale`, `gaming off` cannot clear it.
+A clear preflight doesn't check lock contention, history, or audio.
 
-| Desktop result | Meaning |
-|---|---|
-| `locked` | The active local session reported `LockedHint=yes`. |
-| `gaming` | The focused window matched an exact configured app ID or Linux process `comm` name. |
-| `fullscreen-unavailable` | The window was identified, but no authoritative fullscreen observation or session all-clear is available. This is expected for an ordinary window **and** for fullscreen unless another blocker takes precedence. |
-| `niri-socket-unavailable` | `NIRI_SOCKET` is missing or not an absolute path. |
-| `niri-session-unbound` | The connected peer could not be tied to the active logind session scope, e.g. if Niri is in a user-manager service rather than the session scope. |
-| `niri-focus-unavailable` | No usable focused window or the requested process-name evidence could not be bound. |
-| `session-unavailable`, `session-changed`, `session-stale` | Query failed, evidence was missing/invalid, the session changed, or the check expired. |
+If you want to verify the manual distinction audibly, bracket
+`$run briefing` (using your existing config) with `$run gaming on` and
+`$run gaming off`. The report and configured voice should still work.
+The scratch state does not inherit your normal mute marker; skip this
+optional audio test if you need silence.
 
-For game coverage, use a scratch TOML selected with `--config`; don't change
-the working voice config. Set a known local `game_app_ids` entry under
-`[schedule]`, leave `game_process_names` omitted, and arrange for the game
-to have focus at sample time (e.g. start the check with a short `sleep` and
-switch to the game). Then repeat using only the known `game_process_names`
-entry. Matching is exact and case-sensitive; Linux `comm` is limited to 15
-UTF-8 bytes here and is not the command line or executable path. Report
-whether each produced `gaming`, not the identifier. A nonmatch never clears
-gaming. With a plain window, then with a non-game explicitly fullscreen,
-expect `fullscreen-unavailable` if the session and window bind. If safe to
-test a lock locally, arrange for the read-only check to run after locking and
-check the fixed result after unlocking; `LockedHint=no` cannot establish
-unlocked.
-
-A terminal check is not evidence of the installed oneshot's environment or
-identity. Leave hooks and timers disabled; do not import the environment, run a
-transient unit, or spoof flags for these checks. No raw window titles,
-environment, or session details are needed. See the
-[verification record](docs/phase-3-verification.md) for coverage and the
-proposed manual blocker.
+Report only fixed result codes and whether the optional audio check passed.
+A terminal check isn't evidence about the installed oneshot. See the
+[verification record](docs/phase-3-verification.md#approved-policy-change).
 
 ### Opt-in activation, inspection, and disabling
 
-The commands below are deferred until coverage and separate activation are
-approved. They **change** the user manager and are not part of the read-only
-checks:
+The commands below are for user-only timer setup and maintenance, not the
+login-hook backup. The activation and disabling commands **change** the user
+manager; do not rerun setup for working timers.
 
 ```fish
 systemctl --user daemon-reload
@@ -293,39 +394,61 @@ systemctl --user enable --now jarvis-briefing@morning.timer
 systemctl --user enable --now jarvis-briefing@evening.timer
 ```
 
-For login opt-in only, with `login_greeting = true` and a desktop implementing
-XDG autostart, install the entry separately. It takes effect at the next
-graphical login, not when Fish starts. It does not run when installed:
-
-```fish
-systemctl --user daemon-reload
-mkdir -p "$cfg/autostart"
-ln -sT -- "$project/integrations/jarvis-login.desktop" "$cfg/autostart/jarvis-login.desktop"
-```
-
 ```fish
 systemctl --user list-timers --all 'jarvis-briefing@*.timer'
-systemctl --user status jarvis-briefing@morning.timer jarvis-briefing@evening.timer jarvis-login.service --no-pager
-journalctl --user --no-pager -n 30 -u jarvis-briefing@morning.service -u jarvis-briefing@evening.service -u jarvis-login.service
+systemctl --user status jarvis-briefing@morning.timer jarvis-briefing@evening.timer --no-pager
+journalctl --user --no-pager -n 30 -u jarvis-briefing@morning.service -u jarvis-briefing@evening.service
 ```
 
 An inactive oneshot after completion is normal. Scheduled suppression reports
 fixed reason codes, not window titles, session IDs, settings values, or
 spoken content. Do not manually start an actual service as an eligibility
-test. To disable all Phase 3 triggers (or select the relevant lines):
+test. For timer maintenance only, to disable one or both scheduled briefings:
 
 ```fish
 systemctl --user disable --now jarvis-briefing@morning.timer
 systemctl --user disable --now jarvis-briefing@evening.timer
-systemctl --user stop jarvis-briefing@morning.service jarvis-briefing@evening.service jarvis-login.service
-mv -nT -- "$cfg/autostart/jarvis-login.desktop" "$cfg/autostart/jarvis-login.desktop.disabled"
+systemctl --user stop jarvis-briefing@morning.service jarvis-briefing@evening.service
 nano "$cfg/jarvis/config.toml"
 ```
 
-Set `login_greeting = false` and remove the relevant time keys from TOML; leave
-the manual voice config in place. The move backs up only a login link you
-installed; if the backup name exists, choose a new name and verify the
-original `.desktop` path is gone. No package or shell startup change is needed.
+Remove only the corresponding time keys from TOML; leave the manual voice
+config in place.
+
+### Back up the withdrawn login autostart link
+
+Run this in Fish only if you installed the project symlink using the earlier
+instructions. It moves just that symlink, not its target, to a name that does
+not end in `.desktop`. It does not edit runtime config, change systemd units
+or timer state, or start or stop a service. Use the same XDG config location
+and checkout path as when you installed the link. Run from that checkout root.
+
+```fish
+begin
+    set -l cfg "$HOME/.config"
+    if set -q XDG_CONFIG_HOME[1]; and string match -q '/*' -- "$XDG_CONFIG_HOME"
+        set cfg "$XDG_CONFIG_HOME"
+    end
+    set -l target (pwd -P)/integrations/jarvis-login.desktop
+    set -l from "$cfg/autostart/jarvis-login.desktop"
+    set -l to "$cfg/autostart/jarvis-login.desktop.disabled"
+    set -l actual (command readlink -z -- "$from" | string split0)
+    if not test -L "$from"; or not test "$actual" = "$target"
+        echo 'No change: source is not the expected project symlink.'
+    else if test -e "$to"; or test -L "$to"
+        echo 'No change: destination already exists.'
+    else if command mv -nT -- "$from" "$to"; and not test -L "$from"; and not test -e "$from"
+        echo "Moved link to $to"
+    else
+        echo 'Move not confirmed; stop without replacing either path.'
+    end
+end
+```
+
+If the backup name is taken, choose another unused name that does not end in
+`.desktop`. To undo the move only if you intentionally want to restore the
+hook, swap the `from` and `to` paths (using your actual backup name) and keep
+the same target and no-overwrite guards. No login retest is required.
 
 ## Offline verification
 
@@ -372,7 +495,7 @@ Run the following outside the checkout. If `VIRTUAL_ENV` is set, `type -t jarvis
 isn't `file`, or `command -s jarvis` doesn't show `$HOME/.local/bin/jarvis`,
 stop before running reports. Use `type -a jarvis` to identify a shadowing Fish
 function/alias or another executable on `PATH`; don't overwrite either.
-Use your checkout's absolute path if different.
+Replace `/absolute/path/to/jarvis` below with your checkout's absolute path.
 
 ```fish
 cd "$HOME"
@@ -386,7 +509,7 @@ readlink -- "$HOME/.local/bin/jarvis"
 For the verified installation, the link target should be `$HOME/.venv/bin/jarvis`.
 
 ```fish
-set -l project /home/ame/Projects/jarvis
+set -l project /absolute/path/to/jarvis
 for report in status health briefing
     jarvis $report
     jarvis --config "$project/config.example.toml" $report

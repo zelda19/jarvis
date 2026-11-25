@@ -3,6 +3,9 @@
 ## Stack
 - Language/framework: Python 3.11+ with psutil for system metrics and Rich for terminal output. Use stdlib `argparse`, `tomllib`, `logging`, and `unittest` for CLI parsing, configuration, diagnostics, and tests.
 - Hosting/runtime: Local Arch Linux CLI, invoked from Fish. Optional speech uses a local British English Piper model with PipeWire playback (`pw-play`), falling back to eSpeak NG (`en-gb`).
+- The optional terminal control center uses stdlib `curses`, current settings
+  and the existing state helpers. It draws shared reports before using the
+  manual speech path. `curses.wrapper` restores the terminal on exit.
 
 ## Architecture
 Proposed layout:
@@ -32,9 +35,10 @@ setup-local.py
 
 Usage: `jarvis [--config PATH] {status,health,briefing}`. Rich prints labeled text sections; warnings and unavailable readings do not rely on color. A printed report exits with code 0 even if readings are missing or speech fails. Config errors name the file and exit with code 2 before dispatch, and missing `psutil` or `rich` exits with code 1. The optional `[voice]` table accepts a boolean `enabled` (default `false`) and a `piper_model` path; relative model paths are based on the config file's directory.
 
-`announce KIND EVENT_ID TEXT [--session-json JSON]` admits at most one attempt
-without collecting a report. `mute`/`unmute` bypass TOML and write a marker in
-the same XDG state directory shared by manual and automatic speech. See the
+`announce KIND EVENT_ID TEXT` admits at most one attempt without collecting
+a report. The legacy `--session-json` option is ignored. `mute`/`unmute` and
+`gaming on/off` bypass TOML and update their respective markers in the same
+XDG state directory. Only automatic speech reads the gaming marker. See the
 [state and input contracts](05-schema.md). A held lock skips, never queues.
 Admission and history reservation happen under the lock before any tool runs.
 A reservation is retained after tool failure or cancellation to avoid repeats.
@@ -42,8 +46,9 @@ A reservation is retained after tool failure or cancellation to avoid repeats.
 Piper needs a local ONNX voice model and its matching `.onnx.json` file. Its WAV is stored in a private temporary directory and cleaned up after playback or failure. Each tool has a 60-second timeout. When neither route can speak the summary, the CLI reports the problem on stderr and keeps the text result.
 
 Speech tools run in a separate session, with SIGINT handled in the foreground
-parent. On cancellation the parent kills and waits for the owned direct child,
-does not fall back, and returns 130. Tools inherit the lock descriptor so an
+parent. On cancellation the parent kills and waits for the owned direct child
+and does not fall back. A one-shot command returns 130; chat returns to its
+prompt. Tools inherit the lock descriptor so an
 abrupt parent death cannot unlock while the child is still running. Closing all
 descriptors releases the lock; forced parent death can leave an orphaned tool
 or a temporary WAV, unlike Ctrl+C. No PID files or external PID signalling.
@@ -68,10 +73,10 @@ The CPU sample blocks for 0.1 seconds. Temperature uses recognized CPU sensors o
 | XDG TOML with defaults | Uses a local config convention and keeps setup optional, while making invalid config explicit. | Required config file or remote settings |
 | Text first; optional local speech with fallback | Preserves a useful result without audio tools or cloud access. | Mandatory playback and hosted speech |
 | User-created symlink to `bin/jarvis` under the executing Python's `sys.prefix` | Reuses the installed entry point and its venv interpreter from any cwd, without assuming a project-local venv or searching `PATH`. | `PATH` discovery, shell startup wrapper, or a second install |
-| Caller-supplied short-lived session observation | No portable authoritative desktop signal for all three blockers. Requiring a fresh tri-state observation (only all-clear passes) avoids compositor guesses, probes and resident monitoring. | Assuming a compositor or inferring “not gaming” from process names |
+| Use logind directly for automatic speech | Replaces Phase 2's caller-supplied observation and the Niri experiment. Resolve the current UID's logind `Display` and require its active local seated Wayland/X11 user session and `LockedHint=no`. Unavailable or invalid required evidence fails closed. The session identity must stay the same across rechecks. No compositor, window, fullscreen, or process-name checks. | Caller-supplied flags, compositor binding, or geometry heuristics |
 | `flock` plus atomic replacement of bounded local history | The lock covers live audio as well as policy state, the kernel releases it when all holders exit, and interruption cannot expose a partial history write. | PID lockfiles, a daemon, or a database |
 | User `OnCalendar` timers plus XDG autostart dispatch to oneshot services | Clock and desktop own the triggers; activation is independent and no Jarvis process waits in the background. XDG autostart is explicit and requires desktop support. | Fish startup, a persistent scheduler, or enabling login globally |
-| Fail-closed Phase 3 logind/Niri check | Resolve the current UID's logind `Display` and require its active local seated Wayland user session. Treat `LockedHint=yes` as a blocker only. Bind the Niri IPC peer to the UID and exact logind session scope using Linux peer credentials and cgroup v2; recheck logind and scope before reporting a focus result. One on-demand `FocusedWindow` request, a 64 KiB IPC response cap, and a shared two-second boottime budget for logind and IPC; no listener or cache. Focused app ID or same-user/session Linux `comm` matches block only. No coverage for compositor processes under user-manager service scopes unless they can be independently bound in a future change. | Trusting `XDG_SESSION_ID` from the environment or `NIRI_SOCKET` alone, scanning all processes, focus history or window geometry |
+| Separate login age and gaming policy | On-demand `loginctl` queries and login-only `busctl` property reads have a shared two-second boottime budget per check. For login only, both logind session-start clock ages (monotonic and realtime) must be nonnegative and under 60 seconds; using both avoids treating a normal long suspend or wall clock correction alone as a fresh login. Presence of the gaming marker blocks both automatic paths without affecting manual reports. | Login checks based on compositor startup, triggers treated as fresh by default, or treating `gaming off` as an override |
 | Same `briefing` history for scheduled triggers | A login near a configured time competes for that daily slot; the existing lock covers the decision, collection, and voice. Eligibility is rechecked before synthesis, playback and fallback. | A second lock or scheduling database |
 
 Run `setup-local.py launcher` with the installed venv's Python. It validates that
@@ -81,7 +86,33 @@ local Piper model path. Neither operation replaces existing destinations
 (including dangling symlinks). Neither changes runtime config precedence or
 modifies Fish, `PATH`, the venv, or the checkout's voice files.
 
-The built-in adapter cannot return all-clear: neither negative lock hints,
-absence of a known focused game, nor Niri IPC without explicit fullscreen
-state supplies the missing evidence. No authoritative same-clock login age
-is produced either. See the [Phase 3 decision and evidence](phase-3-verification.md#fullscreen-decision).
+Lock eligibility reflects logind's hint, not an independent lock-screen
+detector. Nothing monitors changes after playback starts.
+See the [Phase 3 policy decision and evidence](phase-3-verification.md#approved-policy-change).
+
+## v0.2 Phase 5: Interactive `jarvis chat`
+
+Use exact whole-line lookup after whitespace trimming and case
+normalization so each accepted line dispatches one query and no line can chain
+queries. `help` uses the same allowlist as dispatch. Load the existing config
+once at startup; full and focused metric replies reuse one snapshot per query,
+and `time` reads only the local clock. Print and flush the reply before any
+speech attempt. The manual speech path supplies the existing shared lock, mute,
+Piper playback and eSpeak NG fallback. Help, exit, blank and rejected input do
+not collect metrics or start audio. The program saves no transcript. Terminal
+input is never evaluated as shell or sent to an LLM.
+
+The chat launch greeting uses the local clock before collecting any metrics.
+Use the existing speech path after flushing the greeting. Insert the configured
+address once in spoken report summaries; formatting factual report text does
+not depend on personality.
+
+The XDG `disabled` marker is independent of mute, gaming, and announcement
+history. The master controls bypass TOML and the speech lock so disable can
+take effect while another invocation is synthesizing or playing. Re-read the
+marker before accepting a chat query and before each new speech stage. This
+does not monitor or signal running tools. Enabling removes only the marker;
+there is no replay queue, and timer eligibility windows do not change.
+This uses the existing stack, without microphone input or new dependencies,
+models, or services. See the [roadmap](06-plan.md#v02-phase-5-interactive-jarvis-chat)
+and the separate [historical speech assessment](offline-speech-assessment.md).

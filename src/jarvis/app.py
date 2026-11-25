@@ -2,10 +2,11 @@
 
 from datetime import datetime
 
-from .collectors import collect_snapshot
+from .collectors import Snapshot, collect_snapshot
 from .reports import Report, build_report
 
 
 def run_report(command: str) -> Report:
-    """Capture local time once and build a report from one snapshot."""
-    return build_report(command, collect_snapshot(datetime.now().astimezone()))
+    """Read local time once; collect one snapshot only for system readings."""
+    now = datetime.now().astimezone()
+    return build_report(command, Snapshot(now) if command == "time" else collect_snapshot(now))
