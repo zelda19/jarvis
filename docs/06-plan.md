@@ -470,9 +470,11 @@ and timers. The foreground terminal control center below was separately approved
 ### v0.2 release status
 
 The [changelog](../CHANGELOG.md) and [GitHub release checklist](v0.2-release.md)
-document the release scope. The latest recorded regression run passed 100
-tests; it was not rerun for the documentation pass. The Phase 5 manual
+document the release scope. The working tree with package version `0.2.0`
+passed 100 isolated regression tests in 6.159 s. Release preparation
+identified and untracked 46 generated scratch artifacts while preserving the
+local files. The Phase 5 manual
 checklist and the Phase 7 live workload and missed-slot checks remain open.
 Login greetings and periodic alerts were withdrawn. Recognition, push-to-talk,
 and wake word remain on indefinite hold; Gmail and other external integrations
-remain postponed. No tag or GitHub release has been created by this pass.
+remain postponed. Tagging and publication await separate approval.

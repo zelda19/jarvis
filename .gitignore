@@ -21,3 +21,9 @@ token.json
 *.db
 *.sqlite3
 *.log
+
+# Project-local test scratch directories (tempfile and the README walkthroughs)
+/tests/tmp[a-z0-9_][a-z0-9_][a-z0-9_][a-z0-9_][a-z0-9_][a-z0-9_][a-z0-9_][a-z0-9_]/
+/tests/.phase3-manual.??????/
+/tests/manual-chat.??????/
+/tests/manual-speech.??????/
