@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
+from . import planner
 from .config import KIND_PATTERN, ConfigError, Settings, load_settings
 from .personality import addressed_summary, greeting
 from .speech import EVENT_PATTERN, Announcement, is_disabled, set_disabled, set_gaming, set_muted, speak
@@ -30,6 +31,21 @@ _CHAT_LOOKUP = {
     for command, aliases in _CHAT_COMMANDS.items()
     for alias in (command, *aliases)
 }
+_SYSTEM_LOOKUP = {alias: intent for alias, intent in _CHAT_LOOKUP.items() if intent not in {"help", "exit"}}
+
+
+def _confirm_voice():
+    import os
+    import termios
+    import tty
+
+    fd = sys.stdin.fileno()
+    previous = termios.tcgetattr(fd)
+    try:
+        tty.setcbreak(fd, termios.TCSAFLUSH)
+        return os.read(fd, 1) in (b"\r", b"\n")
+    finally:
+        termios.tcsetattr(fd, termios.TCSAFLUSH, previous)
 
 
 def _speech(text: str, settings: Settings, event: Announcement | None = None) -> int:
@@ -87,13 +103,31 @@ def _chat(settings: Settings) -> int:
                 break
             if not line:
                 continue
-            command = _CHAT_LOOKUP.get(line)
+            if line == "/voice":
+                from .voice_check import recognize
+
+                if not sys.stdin.isatty():
+                    print("Voice input requires an interactive terminal.")
+                    continue
+                preview, command = recognize(settings, lambda message: print(message, flush=True))
+                print(preview, flush=True)
+                if command not in _SYSTEM_LOOKUP.values():
+                    continue
+                print(f"Matched: {command}. Enter: run | Esc: cancel", flush=True)
+                if not _confirm_voice():
+                    continue
+                if is_disabled():
+                    break
+            else:
+                command = _CHAT_LOOKUP.get(line)
             if command == "exit":
                 return 0
             if command == "help":
                 print("Accepted inputs:")
                 for name, aliases in _CHAT_COMMANDS.items():
                     print(f"  {name}: {', '.join(aliases)}")
+                if settings.vosk_python is not None:
+                    print("  /voice: capture one USB voice request")
             elif command is None:
                 print("Unsupported input. Type help for accepted queries.")
             else:
@@ -127,11 +161,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("briefing", help="show a short system briefing")
     commands.add_parser("chat", help="open a prompt for typed system queries")
     commands.add_parser("tui", help="open the terminal control center")
+    commands.add_parser("mic-check", help="run one bounded USB microphone diagnostic")
+    voice_check = commands.add_parser("voice-check", help="recognize one USB utterance without running it")
+    voice_check.add_argument("--model", type=Path, required=True, help="path to the extracted local Vosk model")
+    voice_check.add_argument("--grammar", action="store_true", help="restrict decoding to existing report phrases")
+    planner.add_commands(commands)
     commands.add_parser("enable", help="remove the master blocker without starting speech")
     commands.add_parser("disable", help="block chat and new speech")
     commands.add_parser("state", help="show whether Jarvis is enabled or disabled")
-    commands.add_parser("mute", help="silence future speech without changing config")
-    commands.add_parser("unmute", help="restore configured speech")
+    commands.add_parser("mute", help="block new microphone capture and speech without changing config")
+    commands.add_parser("unmute", help="restore configured voice input and speech")
     gaming = commands.add_parser("gaming", help="block or restore automatic speech policy without changing config")
     gaming.add_argument("mode", choices=("on", "off"))
     announce = commands.add_parser("announce", help="try one opt-in automatic announcement")
@@ -146,6 +185,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     checks.add_argument("--desktop-check", action="store_true", help="check logind eligibility without a trigger")
 
     args = parser.parse_args(argv)
+    if args.command == "mic-check":
+        from .mic import run
+
+        return run()
+    if args.command == "voice-check":
+        from .voice_check import run
+
+        return run(args.model, _SYSTEM_LOOKUP, grammar=args.grammar)
+    if args.command == "plan":
+        return planner.run(args)
     if args.command == "scheduled" and args.desktop_check == (args.trigger is not None):
         scheduled.error("supply either a trigger or --desktop-check")
     if args.command in {"mute", "unmute", "gaming", "enable", "disable", "state"}:

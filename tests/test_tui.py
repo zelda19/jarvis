@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from jarvis import cli, speech, tui
+from jarvis import cli, planner, speech, tui
 from jarvis.config import Settings
 
 
@@ -25,7 +25,7 @@ class Screen:
     def erase(self):
         self.frames.append({})
 
-    def addnstr(self, row, col, text, length, style):
+    def addnstr(self, row, col, text, length, style=0):
         assert 0 <= row < self.size[0] and 0 <= col and 0 < length < self.size[1] - col
         self.frames[-1][row] = (text[:length], style)
 
@@ -38,6 +38,14 @@ class Screen:
             self.size = key
             return curses.KEY_RESIZE
         return key
+
+    get_wch = getch
+
+    def move(self, row, col):
+        self.cursor = row
+
+    def clrtoeol(self):
+        self.frames[-1].pop(self.cursor, None)
 
 
 class TuiTests(unittest.TestCase):
@@ -82,7 +90,7 @@ class TuiTests(unittest.TestCase):
         self.assertFalse(self.root.exists())
 
     def test_refresh_reloads_settings_and_cli_exits_without_chat(self):
-        screen = Screen([ord("r"), curses.KEY_UP, curses.KEY_UP, 10, 27, ord("q")])
+        screen = Screen([ord("r"), curses.KEY_UP, curses.KEY_UP, curses.KEY_UP, 10, 27, ord("q")])
         settings = Settings(address="Captain")
         with patch("sys.stdin.isatty", return_value=True), patch("sys.stdout.isatty", return_value=True), \
                 patch.object(curses, "wrapper", side_effect=lambda fn, *args: fn(screen, *args)), \
@@ -141,3 +149,92 @@ class TuiTests(unittest.TestCase):
             self.assertEqual(cli.main(["tui"]), 1)
         wrapper.assert_not_called()
         self.assertIn("requires an interactive terminal", errors.getvalue())
+
+    def test_planning_quick_add_and_log_stay_silent_and_escape_cancels(self):
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["plan", "goal-add", "Learn programming", "minutes"]), 0)
+            self.assertEqual(cli.main(["plan", "target-set", "1", "60"]), 0)
+        speech.set_disabled(True)
+        screen = Screen([
+            curses.KEY_UP, curses.KEY_UP, 10,
+            ord("a"), *"Cancelled draft", "\n", "\x1b",
+            ord("a"), *"Practise Python", "\n", "\n", curses.KEY_DOWN, 10,
+            ord(" "), ord(" "),
+            9, ord("l"), *"30", "\n", "\n",
+            27, ord("q"),
+        ], size=(32, 80))
+        tui._screen(screen, Settings(voice_enabled=True), None)
+        dashboard = planner.execute(SimpleNamespace(action="today"))
+        self.assertIn("30 / 60 minutes", dashboard)
+        self.assertIn("[open] Practise Python — Learn programming", dashboard)
+        self.assertNotIn("Cancelled draft", dashboard)
+        rendered = "\n".join(text for frame in screen.frames for text, _ in frame.values())
+        for heading in ("[Today]", "[Weekly]", "[Completed]", "[#####-----] 30/60"):
+            self.assertIn(heading, rendered)
+        self.assertNotIn("Item ID", rendered)
+        self.assertNotIn("Commitment ID", rendered)
+        self.assertNotIn("#1 ", rendered)
+
+    def test_planning_tabs_create_and_edit_goal_and_target_without_ids(self):
+        screen = Screen([
+            curses.KEY_UP, curses.KEY_UP, 10, 9,
+            ord("a"), *"Job search", "\n", *"calls", "\n", "5", "\n", "\n",
+            10, curses.KEY_DOWN, 10, "\n", "\b", "6", "\n",
+            9, ord("a"), *"Practise coding", "\n", *"minutes", "\n",
+            10, curses.KEY_DOWN, curses.KEY_DOWN, 10, *" daily", "\n",
+            (5, 26), 9, 27, ord("q"),
+        ], size=(32, 80))
+        tui._screen(screen, Settings(), None)
+        snapshot = planner.execute(SimpleNamespace(action="today"))
+        self.assertIn("Job search [standalone]: 0 / 6 calls", snapshot)
+        self.assertIn("Practise coding daily [active]", snapshot)
+        rendered = "\n".join(text for frame in screen.frames for text, _ in frame.values())
+        self.assertIn("[Goals]", rendered)
+        self.assertIn("Planning · Upcoming", rendered)
+
+    def test_commitment_delete_requires_confirmation_and_preserves_weekly_progress(self):
+        with redirect_stdout(io.StringIO()):
+            for args in (
+                ["goal-add", "Find employment", "applications"],
+                ["target-set", "1", "10"],
+                ["log", "1", "3"],
+                ["commit-add", "Draft CV", "--goal", "1"],
+            ):
+                self.assertEqual(cli.main(["plan", *args]), 0)
+        for confirm in ([10], [27], [curses.KEY_DOWN, 10]):
+            screen = Screen([curses.KEY_UP, curses.KEY_UP, 10, 10, curses.KEY_UP, 10,
+                             *confirm, 27, ord("q")], size=(32, 80))
+            tui._screen(screen, Settings(), None)
+            result = planner.execute(SimpleNamespace(action="today"))
+            self.assertEqual("Draft CV" in result, confirm != [curses.KEY_DOWN, 10])
+            self.assertIn("3 / 10 applications", result)
+            self.assertTrue(any("Delete “Draft CV”" in text
+                                for frame in screen.frames for text, _ in frame.values()))
+
+    def test_voice_shortcut_confirms_before_reporting_and_keeps_keyboard_navigation(self):
+        settings = Settings(voice_enabled=True, vosk_python=Path("/fixture/python"))
+        screen = Screen([ord("v"), 27, ord("v"), 10, 27, 10, ord("q")])
+        report = SimpleNamespace(title="Confirmed report", sections=(), speech_text="Report ready.")
+        with patch("jarvis.voice_check.recognize", return_value=('Heard: "time"', "time")) as recognize, \
+                patch("jarvis.app.run_report", return_value=report) as collect, \
+                patch("jarvis.speech.voice.speak") as voice:
+            tui._screen(screen, settings, None)
+        self.assertEqual(recognize.call_count, 2)
+        self.assertEqual([call.args for call in collect.call_args_list], [("time",), ("status",)])
+        self.assertEqual(voice.call_count, 2)
+        self.assertTrue(any('Heard: "time"' in text for frame in screen.frames for text, _ in frame.values()))
+
+    def test_muted_voice_shortcut_leaves_typed_reports_available(self):
+        speech.set_muted(True)
+        settings = Settings(voice_enabled=True, vosk_python=Path("/fixture/python"))
+        screen = Screen([ord("v"), 10, ord("q")])
+        report = SimpleNamespace(title="Text report", sections=(), speech_text="Report ready.")
+        with patch("jarvis.voice_check._pcm") as capture, \
+                patch("jarvis.app.run_report", return_value=report) as collect, \
+                patch("jarvis.speech.voice.speak") as voice:
+            tui._screen(screen, settings, None)
+        capture.assert_not_called()
+        collect.assert_called_once_with("status")
+        voice.assert_not_called()
+        self.assertTrue(any(("Voice input disabled: JARVIS is muted.", 0) in frame.values()
+                            for frame in screen.frames))

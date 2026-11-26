@@ -55,3 +55,51 @@ The primary user is the operator of an Arch Linux laptop with a Ryzen 5 3500U, V
 ## Exclusions (out of scope)
 - Weather, Gmail, external calendars, tasks or SQLite, general-purpose timers, LLM integration, GUI, Docker, and speech recognition are excluded from the v0.1 MVP.
 - Gmail and other external integrations remain postponed.
+
+## v0.3 proposal: Personal planning
+
+Phases 1 and 2 are approved. Phases 3–4 remain proposals. Existing system reports,
+chat, controls, and briefing behavior remain intact.
+
+1. **Goals and weekly targets.** Users write their own personal goals and set
+   editable, measurable weekly targets (quantity and unit). Goals are paused,
+   completed, or cancelled only by the user, never by reaching a target or
+   being away. No monthly milestone is required. Quick-log actual work,
+   including activity done offline, with its activity date. Only explicit
+   progress entries count toward weekly totals. Correct or void the same entry
+   instead of logging a duplicate. Past activity and targets remain available
+   after shutdown or a long absence; future target edits do not rewrite them.
+2. **Daily commitments and Planning TUI.** Quick-add an optional dated
+   commitment for today or a future day, with or without a goal link. On open,
+   show weekly totals, today's commitments, and previous unfinished commitments
+   with their original scheduled dates unless explicitly rescheduled. Users can
+    complete, edit, reopen, cancel, or explicitly reschedule commitments.
+    A separate, confirmed Planning TUI action can permanently delete a commitment
+    and its rescheduling history without affecting goals or weekly progress.
+   Completing or reopening one never changes progress totals. Unfinished items
+   do not carry forward automatically. Rest, unplanned days, and shutdown gaps
+   incur no penalty or required catch-up.
+3. **Weekly review.** Show the selected week's actual totals against its
+   targets. Offer a private, optional reflection and a separate explicit
+   adjustment to the following week's targets, without rewriting the week
+   under review.
+4. **Optional briefing integration.** Opt in to short planning summaries in
+   existing briefings and, separately, to a timed afternoon reminder. Planner
+   speech is off by default and stays silent on rest or empty days; regular
+   system briefings keep their existing behavior.
+
+Planning stays local and offline: no LLM, external APIs, new dependencies,
+polling, scores, or streaks. See the [proposed phases](06-plan.md#v03--proposed-personal-planning).
+
+## USB speech input: standalone diagnostics
+
+The user approved a foreground USB-only capture diagnostic, not recognition.
+Show availability, duration, signal level, and cleanup. Missing or changed
+USB source, invalid routing, timeout, and cancellation must abort without
+saving audio or choosing a fallback. Stage 2 adds a standalone offline Vosk
+diagnostic for the eight existing report intents. Show the transcript, matched
+intent, and resource measurements without executing requests. Stage 3 adds
+opt-in, explicit voice input in chat and the main TUI; show the transcript
+and allowlisted report, then require keyboard confirmation. Mute blocks new
+microphone captures and speech but leaves typed commands and text reports
+available. Master disable still blocks voice input. No planner voice actions.

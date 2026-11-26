@@ -25,6 +25,8 @@ class Settings:
     morning: str | None = None
     evening: str | None = None
     address: str = "sir"
+    vosk_python: Path | None = None
+    vosk_model: Path | None = None
 
 
 def _minute(value: object) -> int:
@@ -85,8 +87,17 @@ def load_settings(path: Path | None = None) -> Settings:
     except OSError as exc:
         raise ConfigError(f"{path}: could not read configuration: {exc.strerror}") from exc
 
-    if data.keys() - {"voice", "announcements", "schedule", "personality"}:
-        raise ConfigError(f"{path}: only [voice], [announcements], [schedule], and [personality] sections are supported")
+    if data.keys() - {"voice", "announcements", "schedule", "personality", "voice_input"}:
+        raise ConfigError(f"{path}: unsupported configuration section")
+    voice_input = data.get("voice_input")
+    recognizer = (None, None)
+    if voice_input is not None:
+        if not isinstance(voice_input, dict) or set(voice_input) != {"python", "model"} or any(
+            not isinstance(value, str) or not value.strip() or not value.isprintable()
+            for value in voice_input.values()
+        ):
+            raise ConfigError(f"{path}: [voice_input] requires nonblank python and model paths")
+        recognizer = tuple((path.parent / voice_input[key]).absolute() for key in ("python", "model"))
     personality = data.get("personality", {})
     if not isinstance(personality, dict) or personality.keys() - {"address"}:
         raise ConfigError(f"{path}: [personality] must be a table with only address")
@@ -130,4 +141,4 @@ def load_settings(path: Path | None = None) -> Settings:
     except ValueError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
     return Settings(enabled, path.parent / model if model is not None else None,
-                    automatic, quiet, cooldowns, login, morning, evening, address.strip())
+                     automatic, quiet, cooldowns, login, morning, evening, address.strip(), *recognizer)

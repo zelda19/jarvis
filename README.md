@@ -50,12 +50,115 @@ verify the installed entry point still works and inspect the old link first.
 | `jarvis briefing` | A system-only greeting, local time, warnings, and system readings. |
 | `jarvis chat` | A foreground keyboard prompt for the three reports, focused readings, and local time. |
 | `jarvis tui` | Foreground controls, configured briefing times, and all eight system reports with optional speech. |
+| `jarvis mic-check` | User-run USB earphone capture diagnostic; no recognition or playback. |
+| `jarvis plan` | Personal goals, weekly targets, and dated progress; use `jarvis plan --help` for actions. |
 | `jarvis disable` / `jarvis enable` / `jarvis state` | Quietly block or restore chat and new speech; `state` prints `enabled` or `disabled`. |
-| `jarvis mute` / `jarvis unmute` | Silence future speech or restore configured speech without editing TOML. |
+| `jarvis mute` / `jarvis unmute` | Block or restore microphone capture and configured speech without editing TOML. |
 | `jarvis announce KIND EVENT_ID TEXT` | Try one opt-in automatic announcement. Does not collect metrics or start a scheduler. |
 | `jarvis gaming {on,off}` | Add or remove a persistent blocker for automatic speech only. |
 | `jarvis scheduled {morning,evening} --check` | Check a scheduled briefing without speaking, collecting metrics, or writing state. |
 | `jarvis scheduled --desktop-check` | Check logind session eligibility without a trigger, opt-in, speech, or state access. |
+
+## USB microphone diagnostic
+
+From the project root in Fish, connect the USB earphones and run:
+
+```fish
+env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD/src" python -m jarvis.cli mic-check
+```
+
+Speak when prompted. Success reports availability, three seconds of audio,
+RMS signal level as a percentage of full scale, and recorder cleanup. RMS is
+a signal check, not recognition. Ctrl+C cancels. Try a separate run with the
+USB earphones absent and another where you unplug them during capture; neither
+should report a recording. The diagnostic never saves audio, uses the system
+default microphone, or plays sound. The user-reported Stage 1 live pass and
+its limits are in the [speech assessment](docs/offline-speech-assessment.md#stage-1-live-capture-acceptance).
+
+For the Stage 2 voice diagnostic, run from the project root in Fish:
+
+```fish
+env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD/src" .vosk-smoke.T6TEFO8x/runtime-venv/bin/python -m jarvis.cli voice-check --model .vosk-models/vosk-model-small-en-us-0.15
+```
+
+Try `status`, `health`, `briefing`, `battery`, `temperature`, `memory`,
+`storage`, and `time` in separate runs. Also try silence, an unrelated
+sentence, and a compound request. The diagnostic prints the transcript, the
+intent or rejection, processing time including model load, and process peak
+RSS. It never runs the recognized request, speaks, or saves audio.
+Add `--grammar` to compare against a restricted decoder using the same
+report aliases plus `[unk]`. A returned `[unk]` or conflicting intent
+rejects the sample. The grammar can still misrecognize unrelated speech.
+
+### Voice input in chat and TUI
+
+Opt in by adding the following to a Jarvis TOML config, using stable paths
+to the verified Vosk venv interpreter and extracted model (or symlinks to
+them). Keep your existing `[voice]` settings for Piper replies.
+
+```toml
+[voice_input]
+python = "/absolute/path/to/vosk-venv/bin/python"
+model = "/absolute/path/to/vosk-model-small-en-us-0.15"
+```
+
+Path values may also be relative to the config file. Do not activate the
+Vosk venv to launch chat or TUI; Jarvis starts only the decoder with that
+interpreter. Launch `jarvis --config PATH chat`, type `/voice`, and say
+`battery` after the prompt. Verify the transcript and matched intent appear
+before any report. Press Escape to cancel, then repeat and press Enter to
+run it. Launch `jarvis --config PATH tui` and repeat using **V** in the
+main menu. With mute on, `/voice` and **V** must show
+`Voice input disabled: JARVIS is muted.` without recording. Typed commands
+and keyboard-selected reports still work as text only. Unmute to restore
+configured voice input and replies. Master disable still prevents recording.
+No planner actions are available by voice.
+
+**Known compatibility issue:** The user observed capture timeouts only
+while OBS was using the microphone. The cause is unconfirmed. Keep OBS
+microphone capture inactive when using voice input. Stage 3 passed its live
+acceptance checks with concurrent OBS capture outside the verified scope;
+investigation is deferred.
+
+## Personal planning (v0.3)
+
+```fish
+jarvis plan goal-add "Find employment" applications
+jarvis plan target-set 1 10
+jarvis plan log 1 3
+jarvis plan show
+```
+
+Use the goal or item ID printed on creation, rather than `1` if it differs.
+Set a standalone weekly target with `target-add "Rebuild programs" programs 2`;
+`target-set ID AMOUNT --week YYYY-MM-DD` adjusts an item for a current or
+future week. Weeks start Monday. Record past work with `log ID AMOUNT --date
+YYYY-MM-DD`. To fix a log, use `correct ENTRY_ID AMOUNT` (optionally with
+`--date`) or `void ENTRY_ID`; neither creates another entry. `show --week
+YYYY-MM-DD` shows that week's target, actual, and entry IDs. Use
+`goal-edit ID TITLE` to rename a goal or `goal-state ID active|paused|completed|cancelled`
+to change its state explicitly.
+
+Enter positive whole numbers and choose a unit such as applications or
+minutes. The planner is text-only, works with speech disabled, and saves
+locally in `jarvis/planner/planner.sqlite3` under your XDG state directory.
+
+Open `jarvis tui` → **Planning**. **Tab** switches between Today, Weekly,
+Goals, and Upcoming. Today includes previous unfinished commitments; Weekly
+shows progress bars and dated logs. Use **Up/Down** to select and **Enter**
+for actions such as editing a goal, setting a target, or correcting a log.
+**Space** completes or reopens a selected commitment. **A** adds a commitment,
+standalone target, or goal in the current tab; **L** logs progress for the
+selected goal or target. Forms use labels and a goal picker, not database IDs.
+A blank scheduled date means today. **Esc** cancels or goes back.
+In Today or Upcoming, choose **Enter → Delete commitment…** and confirm the
+named item to permanently remove it and its rescheduling history. Use
+**Cancel commitment** to keep its history. Neither changes weekly progress.
+
+The same actions are available in `jarvis plan --help`, including
+`jarvis plan today` and `jarvis plan commit-add "Revise CV"`. Commitments
+don't earn progress automatically and don't carry forward when you return.
+Weekly review and spoken reminders are not part of Phase 2.
 
 ## Terminal control center
 

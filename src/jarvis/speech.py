@@ -6,6 +6,7 @@ import os
 import re
 import time
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -36,6 +37,21 @@ def _prepare_state() -> Path:
     if not root.is_dir() or root.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o022:
         raise OSError(f"unsafe speech state directory: {root}")
     return root
+
+
+@contextmanager
+def audio_lock():
+    """Share nonblocking exclusion across recording and playback."""
+    fd = os.open(_prepare_state() / "speech.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield None
+        else:
+            yield fd
+    finally:
+        os.close(fd)
 
 
 def set_muted(muted: bool) -> None:
@@ -184,7 +200,7 @@ def speak(text: str | Callable[[], str], settings: Settings, event: Announcement
         reason = eligibility()
         if reason:
             return reason
-        root = _prepare_state()
+        root = _state_dir()
         marker = root / "muted"
 
         def ready() -> bool:
@@ -194,11 +210,8 @@ def speak(text: str | Callable[[], str], settings: Settings, event: Announcement
                 reason = "jarvis-disabled"
             return reason is None
 
-        fd = os.open(root / "speech.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        try:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+        with audio_lock() as fd:
+            if fd is None:
                 return "speech-busy"
             if not ready():
                 return reason
@@ -210,7 +223,5 @@ def speak(text: str | Callable[[], str], settings: Settings, event: Announcement
                     return "jarvis-disabled"
             voice.speak(text() if callable(text) else text, settings.piper_model, fd, ready)
             return reason
-        finally:
-            os.close(fd)
     except OSError as exc:
         raise voice.VoiceError(f"speech state: {exc}") from exc

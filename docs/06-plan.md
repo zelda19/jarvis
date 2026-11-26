@@ -478,3 +478,158 @@ checklist and the Phase 7 live workload and missed-slot checks remain open.
 Login greetings and periodic alerts were withdrawn. Recognition, push-to-talk,
 and wake word remain on indefinite hold; Gmail and other external integrations
 remain postponed. Tagging and publication await separate approval.
+
+## v0.3 — Proposed personal planning
+
+Phases 1 and 2 are approved. Implement later phases only after separate approval.
+This work does not close any v0.2 release, manual, or reliability checks above.
+
+### v0.3 Phase 1: Personal goals and weekly targets
+
+- [x] Provide foreground actions for user-authored goals, editable measurable
+  weekly targets, and quick logging/correction of dated actual progress. No
+  commitments, Planning TUI, review, or speech needed for this phase.
+- **Verify:** With a fixed local clock and isolated SQLite fixtures, create a
+  goal and target, backdate offline work across a week boundary, edit and void
+  the same entry, and check the affected totals. Reopen the store after an
+  extended absence; verify history, no automatic goal transition, and that a
+  future target edit leaves past targets and actuals intact. Inject a failed
+  write and verify no partial change.
+- **Result:** 5 focused planner tests and all 105 isolated regression tests
+  passed. Focused discovery selected `*.PlannerTests.*` in the existing
+  `phase3_fixture` runner; full discovery ran with
+  `env -i /usr/sbin/python -I -S -B tests/phase3_fixture.py tests`.
+  The run used temporary SQLite databases and a fixed local clock; no live
+  planner state or v0.2 reliability checks were touched.
+
+### v0.3 Phase 2: Daily commitments and Planning TUI
+
+- [x] Add optional dated commitments and the foreground Planning TUI with
+  weekly totals, today, previous unfinished, quick add, and quick log.
+- **Verify:** With a fixed clock and isolated terminal/store fixtures, quick-add
+  a standalone commitment and a future linked one; edit, complete, reopen,
+  cancel, and explicitly reschedule. Open after a gap and verify unfinished
+  items stay under their own dates unless moved, with no carry-forward write
+  or rest-day penalty. Log 30 minutes and complete then reopen its linked
+  commitment; the total stays 30. Correct the same entry to 25 (not 55),
+  then void it (0). Verify without review, briefings, or timers.
+- **Result:** 15 focused planner and TUI tests and all 109 offline regression
+  tests passed. Focused discovery selected `*.PlannerTests.*` and
+  `*.TuiTests.*` in the isolated fixture runner. Full discovery used
+  `env -i /usr/sbin/python -I -S -B tests/phase3_fixture.py tests`.
+  Live terminal verification remains pending.
+- **TUI refinement:** Today, Weekly, Goals, and Upcoming tabs, contextual
+  actions, and labeled forms passed 16 focused planner/TUI tests and 110
+  full offline regressions using the same runner. Live terminal verification
+  remains pending; Phase 3 was not started.
+- **Commitment deletion:** Today and Upcoming offer a named confirmation
+  that defaults to keeping the item. Confirmed deletion removes the selected
+  commitment and its move history without changing weekly progress. The
+  isolated runner passed 18 focused planner/TUI tests and 112 full regressions.
+
+### v0.3 Phase 3: Weekly review and next-week adjustment
+
+- [ ] Add review of a selected week's targets and actuals, optional private
+  reflection, and explicit following-week target adjustment.
+- **Verify:** With dated fixtures, review a prior week and save or skip a
+  reflection. Adjust the following week's target when current or future and
+  verify the reviewed week's target and actuals are unchanged; review an
+  older week after a gap without rewriting historical targets. No speech or
+  scheduling required.
+
+### v0.3 Phase 4: Opt-in briefing summaries and afternoon reminder
+
+- [ ] Add opt-in planning summaries to existing briefings and a separately
+  opt-in bounded afternoon systemd user trigger.
+- **Verify:** With fake time, logind, and speech, check independent defaults
+  and opt-ins, no planner audio on rest/empty days, and unchanged system
+  briefings even if planner data is missing. Exercise each existing automatic
+  speech gate, simultaneous and duplicate triggers, and stale or missed slots
+  after absence or re-enable; no replay. No live timer or playback evidence
+  is implied.
+
+### USB speech input: Stage 1 only
+
+Stage 1 delivered `jarvis mic-check`: bounded foreground capture from
+the previously identified USB earphone, with no fallback or persisted audio.
+No recognizer, model, wake word, or chat/TUI voice input is in scope.
+
+- [x] Offline fixture verification: success, cleanup, cancellation, timeout,
+  changed source during capture, and rejected fallback. The isolated runner
+  passed 6 focused `*.MicTests.*` tests and 118 full regression tests with
+  `env -i /usr/sbin/python -I -S -B tests/phase3_fixture.py tests`.
+- **Startup race correction:** The user observed the exclusive USB link
+  appear after the first snapshot. Bounded link waiting and discard of
+  startup PCM passed 8 focused tests and 120 full offline regressions with
+  the same runner.
+- **Lesson:** A visible PipeWire recorder can precede its links; wait for
+  the exact route before retaining any samples.
+- [x] User-reported live pass: three 3-second captures measured 47.39%,
+  50.68%, and 56.43% RMS. Ctrl+C cancelled, absent USB was rejected,
+  reconnection restored capture, and mid-recording unplug aborted without
+  reporting success. The user confirmed normal recorder cleanup.
+
+**Stage 1 is closed.** Independent live process or descriptor checks after
+cancellation, timeout, or unplug were not reported; offline fixture cleanup
+evidence remains separate.
+
+### USB speech input: Stage 2 compatibility preflight
+
+- [x] The isolated Vosk runtime passed native loading on regular CPython
+  3.14.10/Linux x86-64. The approved small model is local and Git-ignored.
+- [x] The standalone diagnostic passed 10 focused voice/microphone tests
+  and 122 full offline regressions using `tests/phase3_fixture.py tests`.
+  Transcript fixtures covered all eight intents, rejected input and no
+  dispatch; the actual model rejected synthetic silence.
+- **Lesson:** Request `--raw` explicitly; both live diagnostics received an
+  AU header despite the negotiated PCM format. The correction passed 10
+  focused tests and 122 full offline regressions, but live capture still timed
+  out. A user-run direct pipe read then delivered 96,000 bytes at 1.37% RMS
+  with the recorder running and cleanup confirmed.
+- **Reader correction:** Use an unbuffered, nonblocking descriptor from
+  startup discard through capture. Readiness is advisory; retry short or
+  would-block reads within the same monotonic deadline. The isolated runner
+  passed 12 focused tests and 124 full regressions.
+- [x] User-reported live restricted-grammar acceptance: status 421.0 ms,
+  health 426.8 ms, briefing 438.0 ms, temperature 429.1 ms, memory 428.3 ms,
+  battery 428.7 ms, time 441.0 ms, storage 427.6 ms. All matched. Silence
+  (empty), unrelated speech (`[unk]`), and `battery storage` were rejected.
+  All 11 trials passed; Stage 2 is closed.
+- **Grammar comparison:** The user reported live matches for battery, time,
+  and storage, with incorrect or unsupported transcripts on other attempts.
+  Optional `--grammar` passed 13 focused tests and 125 full offline
+  regressions before the live acceptance above.
+
+### USB speech input: Stage 3 chat and TUI
+
+- [x] Offline verification: explicit foreground input, keyboard confirmation
+  before an allowlisted report, master/mute behavior, and a shared audio lock.
+  The isolated fixture runner passed 26 focused microphone/voice/TUI tests
+  and all 129 regressions. The configured Vosk subprocess also rejected
+  synthetic silence without accessing audio hardware.
+- [x] User-reported live chat pass launched with `~/.venv/bin/python`:
+  voice recognition, keyboard confirmation, report execution, and Piper
+  playback worked.
+- The user reported six of seven Stage 3 live checks passed.
+- [x] User-reported pass on all five revised live mute checks: `/voice` and TUI V show
+  `Voice input disabled: JARVIS is muted.` without recording. Typed and
+  keyboard-selected reports remain text-only, and unmuting restores
+  configured capture and playback. Planner voice actions and wake word
+  remain out of scope.
+- [x] Offline mute regression: chat, TUI, and the USB diagnostic reject new
+  capture while muted; typed reports stay available and unmute restores
+  audio. The isolated fixture runner passed 29 focused and 132 full tests.
+
+**Stage 3 is closed.** The six previously passed live checks and the revised
+mute acceptance satisfy the agreed criteria. Stage 4 has not started.
+
+**Known compatibility issue (deferred):** The user observed capture timeouts
+only while OBS was using the microphone. The underlying cause is unconfirmed.
+Use voice input with OBS microphone capture inactive. Investigation is
+deferred; Stage 3 completion does not certify concurrent microphone use.
+
+**Lesson:** When extending accepted configuration sections, update the
+invalid-section diagnostic assertion and test malformed new tables.
+
+**Mute lesson:** Test both the UI and recorder admission so a silent reply
+cannot be mistaken for a muted microphone.

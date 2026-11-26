@@ -116,3 +116,68 @@ there is no replay queue, and timer eligibility windows do not change.
 This uses the existing stack, without microphone input or new dependencies,
 models, or services. See the [roadmap](06-plan.md#v02-phase-5-interactive-jarvis-chat)
 and the separate [historical speech assessment](offline-speech-assessment.md).
+
+## v0.3 proposal: Planning architecture
+
+- Use Python's stdlib `sqlite3` for planner data only. A single local writer
+  transaction per action keeps related changes atomic across interruptions
+  and concurrent foreground invocations. SQLite provides this without a
+  service, ORM, or separately coordinated JSON rewrites. Keep the existing
+  v0.2 markers, speech lock, and announcement history unchanged.
+- Keep planner state under the private XDG state directory; restrict the
+  database and its sidecars to the user. Use short reads and transactions,
+  no automatic expiry or catch-up writes, and no polling. Keep planner
+  content out of diagnostics and announcement history. Use one foreground
+  planning path. The stdlib curses Planning view uses the same transaction
+  and validation as the CLI; no database connection is held during input.
+- Phase 1 exposes text-only `jarvis plan` actions and stores records in
+  `planner/planner.sqlite3` below the existing Jarvis state root. The planner
+  owns its private database directory and imports SQLite only for planner actions.
+- Derive quantities from explicit dated entries, not from commitment
+  transitions or cached counters. This avoids double credit for a logged
+  activity that was also planned, and makes backdating and corrections
+  predictable. See the [planning schema](05-schema.md#v03-proposal-planning-data).
+- Briefing summaries and the afternoon reminder have separate opt-ins, both
+  off by default. Reuse the existing Piper path and voice opt-in. For automatic
+  speech, reuse fresh unlocked local graphical logind evidence, quiet hours,
+  master switch, mute, gaming mode, cooldown, deduplication, the shared
+  nonblocking speech lock, and the existing eligibility rechecks. Manual
+  briefings keep their manual speech policy. Don't add planner speech on
+  rest/empty days, and don't suppress system briefings when planner data is
+  empty, unavailable, or disabled.
+- If enabled, use one optional systemd user afternoon timer with a bounded
+  oneshot and a short eligible slot. Use the existing stale-slot protections
+  and a date/slot deduplication key; skip missed, stale, or ineligible slots,
+  with no replay on resume, restart, or re-enable. Don't start a daemon or
+  change the existing morning/evening timers.
+
+## USB capture diagnostic
+
+Reuse native PipeWire tools: bounded `pw-dump` snapshots resolve the known
+source by exact name and check the recorder's incoming links. `pw-cat` is
+targeted at that instance's object serial with fallback, move, and reconnect
+disabled. Wait at most one second for a recorder and its incoming links,
+checking at 50 ms intervals when graph queries permit. Reject unexpected
+sources or a changed USB identity immediately. Discard queued startup PCM,
+then capture three seconds of raw 16 kHz mono S16LE PCM in memory. Both
+operations read the same unbuffered, nonblocking descriptor; capture has a
+six-second monotonic deadline. Recheck the route before reaping the recorder. No default-source
+changes, audio files, recognizer, or background service. The target's actual
+routing is a live gate.
+
+`voice-check` uses the separate Vosk environment and an explicit local model
+path. Decode only after USB capture has stopped and the recorder has been
+reaped. Compare unconstrained decoder alternatives against the existing chat
+aliases; reject multiple utterances, conflicting intents, and unmatched top
+transcripts. Optional `--grammar` restricts decoding to those aliases plus
+`[unk]` and rejects unknown tokens in any returned alternative. It is not a
+guarantee against false matches. No dispatch, speech, or saved transcript.
+
+Stage 3 reuses the restricted decoder in a bounded subprocess under the
+configured Vosk interpreter, leaving Piper on the normal application path.
+Recording and playback share the existing nonblocking `speech.lock`;
+capture releases it after reaping the recorder and before recognition or
+confirmation. Only confirmed report intents use the existing report path.
+The shared mute marker blocks microphone admission before device lookup and
+again under the audio lock. It does not change routing or interrupt an
+already-running capture or playback.
