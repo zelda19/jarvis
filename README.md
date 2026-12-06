@@ -1,5 +1,10 @@
 # JARVIS
 
+![Version](https://img.shields.io/badge/version-0.3.0--unreleased-blue)
+![Status](https://img.shields.io/badge/status-maintenance-yellow)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue)
+![License](https://img.shields.io/badge/license-none-lightgrey)
+
 An offline terminal assistant for Linux. JARVIS combines on-demand system
 monitoring, a curses dashboard, and optional local AI. No background monitor
 or cloud account is required.
