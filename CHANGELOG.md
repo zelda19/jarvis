@@ -14,18 +14,17 @@ Package version: `0.3.0`. Stabilization is accepted; no tag or release has been 
   require an exact preview and fresh keyboard confirmation.
 - Opt-in natural-language routing validates a fixed set of read-only reports
   and asks for confirmation. Exact report commands still run without a model.
-- The working tree also includes personal planning and opt-in foreground USB
-  speech controls. See the [historical roadmap](docs/plan/roadmap.md) for their
-  individual verification status.
+- Includes personal planning and opt-in foreground USB speech controls.
 
 ### Verification and known limits
 
-- **187 isolated regressions passed.** Flight Deck passed user-operated
-  functional and visual acceptance. See the [stabilization record](docs/06-plan.md#release-stabilization-complete)
-  for installation checks and measurement details.
+- **187 isolated regressions passed** using the local test suite. Flight Deck
+  passed user-operated functional and visual acceptance. A fresh Fish install
+  was verified in an isolated virtual environment.
 - Flight Deck reached its first full frame in **96.9 ms median** across seven
   installed launches and used **25.96 MiB idle RSS**, excluding the model
-  server. No CPU ticks were recorded in a five-second idle sample.
+  server. No CPU ticks were recorded in a five-second idle sample. Measured on
+  a Ryzen 5 PRO 3500U laptop running x86-64 Linux and CPython 3.14.10.
 - Short, note-free requests to a running Qwen3 4B Instruct 2507 Q4_K_M server
   took **5.786 s** on the first request and **6.505 s median** across three
   repeats. This is not a cold-load or token-throughput benchmark.
@@ -33,8 +32,7 @@ Package version: `0.3.0`. Stabilization is accepted; no tag or release has been 
   profile timed out; retrieval succeeded only after it was shortened.
   Model responses may use the wrong perspective or include extra detail.
   Local cancellation does not guarantee the server stops generating.
-- Historical manual checks, including missed briefings after resume, retain
-  their [recorded status](docs/plan/roadmap.md#v02-phase-7-performance-and-reliability).
+- Historical manual checks, including missed briefings after resume, remain open.
 
 ## v0.2
 

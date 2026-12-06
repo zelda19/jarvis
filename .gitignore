@@ -27,16 +27,11 @@ token.json
 *.sqlite3
 *.log
 
-# Project-local test scratch directories (tempfile and the README walkthroughs)
-/tests/tmp[a-z0-9_][a-z0-9_][a-z0-9_][a-z0-9_][a-z0-9_][a-z0-9_][a-z0-9_][a-z0-9_]/
-/tests/.phase3-manual.??????/
-/tests/manual-chat.??????/
-/tests/manual-speech.??????/
-/tests/manual-ask.??????/
-/tests/manual-note.??????/
-/tests/manual-recall.??????/
-/tests/.m2-wheel-*/
-/tests/.phase1-voice-*/
+# Keep the test suite and test scratch files local.
+/tests/
+
+# Keep internal planning and verification notes local.
+/docs/
 
 # Isolated Vosk native smoke artifacts
 /.vosk-smoke.????????/
