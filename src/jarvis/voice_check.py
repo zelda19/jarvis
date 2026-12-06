@@ -48,7 +48,7 @@ def _pcm(prompt=None):
 
 def recognize(settings, prompt):
     """Return an escaped preview and a report intent, without dispatching."""
-    from .cli import _SYSTEM_LOOKUP
+    from .intent import REPORT_LOOKUP
 
     python, model = settings.vosk_python, settings.vosk_model
     try:
@@ -62,10 +62,10 @@ def recognize(settings, prompt):
         prompt("Recognizing speech…")
         worker = Path(__file__).with_name("voice_decode.py").absolute()
         result = subprocess.run(
-            [str(python), "-I", "-B", str(worker), str(model), str(mic._RATE), json.dumps(list(_SYSTEM_LOOKUP))],
+            [str(python), "-I", "-B", str(worker), str(model), str(mic._RATE), json.dumps(list(REPORT_LOOKUP))],
             input=pcm, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15, check=True,
         )
-        transcript, intent = _match(json.loads(result.stdout), _SYSTEM_LOOKUP, grammar=True)
+        transcript, intent = _match(json.loads(result.stdout), REPORT_LOOKUP, grammar=True)
         return "Heard: " + json.dumps(transcript, ensure_ascii=True), intent
     except KeyboardInterrupt:
         return "Voice input cancelled", None

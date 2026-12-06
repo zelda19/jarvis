@@ -285,12 +285,17 @@ def _plan_menu(window, cyan, item, toggle):
     return _plan_action(window, cyan, option, initial=initial, **args)
 
 
-def run(settings, config_path):
+def run(settings, config_path, *, flight_deck=False):
     """Run the foreground screen and restore the terminal on exit."""
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise OSError("requires an interactive terminal")
     try:
-        curses.wrapper(_screen, settings, config_path)
+        if flight_deck:
+            from .flight_deck import screen
+
+            curses.wrapper(screen, settings)
+        else:
+            curses.wrapper(_screen, settings, config_path)
     except curses.error as exc:
         raise OSError("curses could not initialize or restore the terminal") from exc
 

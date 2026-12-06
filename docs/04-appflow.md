@@ -30,6 +30,23 @@ TBD
    and matched intent. Enter runs it; Escape cancels. A rejected match or
    unavailable or muted capture returns without running a report. While muted,
    typed and keyboard-selected reports remain available as text.
+6. With `[ask] enabled = true`, enter `/ask <question>` for one stateless
+   local model request. A text reply or error returns to the prompt. Without
+   opt-in, `/ask` reports that it is disabled and makes no request. Other
+   typed commands retain their deterministic dispatch.
+7. In a foreground interactive terminal, enter `/note` and an exact relative
+   synthetic fixture path, then answer `Question:`. Inspect the exact
+   JSON-escaped message preview. Previously queued input is discarded;
+   a fresh uppercase `Y` authorizes this request once. Any other key cancels.
+   A successful text response carries the selected source label.
+8. With memory disabled, enter `/recall <question>` to select among the three synthetic notes.
+   A unique match follows the same preview and fresh confirmation flow as
+   `/note`. A tie or no match returns without submission. A later `/ask`
+   remains a separate stateless request.
+   With memory enabled, `/note` reads an exact root-relative path and `/recall`
+   reads only registered paths; there is no fixture fallback. Reading precedes
+   preview and confirmation. After confirmation, Jarvis checks the rendered
+   prompt token count before requesting a reply. Startup and plain `/ask` do not read memory notes.
 
 ## Terminal control center
 

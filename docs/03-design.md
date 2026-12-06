@@ -27,6 +27,15 @@ open a foreground capture with transcript and intent preview. Enter confirms
 and Escape cancels. The planning view and typed/menu controls are unchanged.
 When muted, either shortcut displays `Voice input disabled: JARVIS is muted.`
 instead of recording.
+When opted in, help lists `/ask <question>`. Its reply is text-only; disabled
+requests and failures show a message without leaving chat.
+For `/note`, display the source and exact message as a JSON-escaped string
+before requesting a fresh uppercase `Y`. Other keys cancel. The reply is text-only
+and labeled with the application-supplied source path.
+`/recall` uses the same preview, confirmation, and source label. A tie asks
+for refinement; no match reports that no note matched.
+With memory enabled, the same preview identifies the selected memory path.
+Confirmation authorizes sending the already-read snapshot, not reading it.
 
 ## Terminal control center
 
@@ -35,6 +44,23 @@ enabled controls and red marks disabled controls; every state also has a text
 label. Group the menu into System reports, Controls, and Briefing settings.
 A leading `>` and reverse video mark the selection. Compact terminals use
 a short header and scrollable views; report text wraps and resizes on demand.
+
+## Flight Deck
+
+The [approved final prototype](../prototypes/flight-deck-final.md) sets the
+visual rules. Wide Home pairs the static ASCII Core and conversation preview
+with System and Activity rails. Chat omits the Core and Activity to leave
+space for scrollback and composing. Medium layouts use one System rail;
+compact layouts use one pane. Bracketed, reverse-video navigation and ASCII
+meters remain readable without color. The numeric value is authoritative.
+
+Refresh is explicit. An unavailable metric has no meter; a measured zero
+does. A failed refresh keeps the prior readings labeled **Last known** and
+offers `R` to retry. Without a prior snapshot, it shows a failure without
+inventing readings.
+
+**Lesson:** Reserve footer rows before drawing the content so compact
+drafts and confirmation keys remain visible on resize.
 
 ## v0.3: Planning TUI
 

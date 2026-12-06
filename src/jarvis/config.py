@@ -8,6 +8,8 @@ from pathlib import Path
 
 HISTORY_SECONDS = 24 * 60 * 60
 KIND_PATTERN = r"[a-z][a-z0-9_-]{0,31}"
+ASK_TIMEOUT_SECONDS = 30.0
+MAX_MEMORY_RECALL_PATHS = 32
 
 
 class ConfigError(ValueError):
@@ -27,6 +29,53 @@ class Settings:
     address: str = "sir"
     vosk_python: Path | None = None
     vosk_model: Path | None = None
+    ask_enabled: bool = False
+    routing_enabled: bool = False
+    ask_timeout_seconds: float = ASK_TIMEOUT_SECONDS
+    memory_enabled: bool = False
+    memory_root: Path | None = None
+    memory_recall_paths: tuple[str, ...] = ()
+    memory_write_enabled: bool = False
+
+
+def _canonical_components(path: str) -> bool:
+    return path.isprintable() and "\\" not in path and all(
+        part not in ("", ".", "..") and part == part.strip() for part in path.split("/")
+    )
+
+
+def valid_memory_note_path(path: object) -> bool:
+    return (isinstance(path, str) and path.endswith(".md") and _canonical_components(path)
+            and len(path.encode("utf-8")) <= 4096)
+
+
+def _memory_settings(data: object) -> tuple[bool, Path | None, tuple[str, ...], bool]:
+    if not isinstance(data, dict) or data.keys() - {"enabled", "root", "recall_paths", "write_enabled"}:
+        raise ValueError("[memory] must be a table with only enabled, root, recall_paths, and write_enabled")
+    enabled = data.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("memory.enabled must be true or false")
+    root = data.get("root")
+    if root is None:
+        if enabled:
+            raise ValueError("memory.enabled requires an explicit memory.root")
+    else:
+        if isinstance(root, str) and root.startswith("~/"):
+            home = os.environ.get("HOME", "")
+            root = home + root[1:] if home.startswith("/") and _canonical_components(home[1:]) else ""
+        if not isinstance(root, str) or not root.startswith("/") or not _canonical_components(root[1:]):
+            raise ValueError("memory.root must be a canonical absolute or ~/ directory path")
+        root = Path(root)
+    paths = data.get("recall_paths", [])
+    if (not isinstance(paths, list) or len(paths) > MAX_MEMORY_RECALL_PATHS
+            or not all(valid_memory_note_path(path) for path in paths) or len(set(paths)) != len(paths)):
+        raise ValueError("memory.recall_paths must be an array of up to 32 unique canonical relative Markdown paths")
+    write_enabled = data.get("write_enabled", False)
+    if not isinstance(write_enabled, bool) or (write_enabled and not enabled):
+        raise ValueError("memory.write_enabled must be boolean and requires memory.enabled when true")
+    if write_enabled and len(paths) == MAX_MEMORY_RECALL_PATHS:
+        raise ValueError("memory.write_enabled requires at least one free recall slot")
+    return enabled, root, tuple(paths), write_enabled
 
 
 def _minute(value: object) -> int:
@@ -87,8 +136,24 @@ def load_settings(path: Path | None = None) -> Settings:
     except OSError as exc:
         raise ConfigError(f"{path}: could not read configuration: {exc.strerror}") from exc
 
-    if data.keys() - {"voice", "announcements", "schedule", "personality", "voice_input"}:
+    if data.keys() - {"voice", "announcements", "schedule", "personality", "voice_input", "ask", "memory"}:
         raise ConfigError(f"{path}: unsupported configuration section")
+    try:
+        memory_enabled, memory_root, memory_paths, memory_write_enabled = _memory_settings(data.get("memory", {}))
+    except ValueError as exc:
+        raise ConfigError(f"{path}: {exc}") from exc
+    ask = data.get("ask", {})
+    if not isinstance(ask, dict) or ask.keys() - {"enabled", "timeout_seconds", "routing_enabled"}:
+        raise ConfigError(f"{path}: [ask] must be a table with only enabled, timeout_seconds, and routing_enabled")
+    ask_enabled = ask.get("enabled", False)
+    if not isinstance(ask_enabled, bool):
+        raise ConfigError(f"{path}: ask.enabled must be true or false")
+    routing_enabled = ask.get("routing_enabled", False)
+    if not isinstance(routing_enabled, bool) or (routing_enabled and not ask_enabled):
+        raise ConfigError(f"{path}: ask.routing_enabled must be boolean and requires ask.enabled when true")
+    ask_timeout = ask.get("timeout_seconds", ASK_TIMEOUT_SECONDS)
+    if type(ask_timeout) not in (int, float) or not 0 < ask_timeout <= 300:
+        raise ConfigError(f"{path}: ask.timeout_seconds must be a number greater than 0 and at most 300")
     voice_input = data.get("voice_input")
     recognizer = (None, None)
     if voice_input is not None:
@@ -141,4 +206,8 @@ def load_settings(path: Path | None = None) -> Settings:
     except ValueError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
     return Settings(enabled, path.parent / model if model is not None else None,
-                     automatic, quiet, cooldowns, login, morning, evening, address.strip(), *recognizer)
+                    automatic, quiet, cooldowns, login, morning, evening, address.strip(), *recognizer,
+                    ask_enabled=ask_enabled, ask_timeout_seconds=ask_timeout,
+                    routing_enabled=routing_enabled,
+                    memory_enabled=memory_enabled, memory_root=memory_root, memory_recall_paths=memory_paths,
+                    memory_write_enabled=memory_write_enabled)

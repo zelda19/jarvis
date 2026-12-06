@@ -17,3 +17,24 @@ login_greeting = false
 # morning = "08:00"
 # evening = "18:30"
 # Use `jarvis gaming on` to block automatic speech and `jarvis gaming off` to remove it.
+
+[ask]
+routing_enabled = false # Opt in to natural language monitoring; requires enabled = true.
+# Opt in to typed /ask in chat with a manually started llama-server on 127.0.0.1:8080.
+# Plain /ask accepts up to 4096 UTF-8 question bytes, 256 generated tokens,
+# and a 64 KiB response body. Replies are text only.
+enabled = false
+# Total request deadline in seconds, including memory prompt checks (greater than 0, at most 300).
+# For M4 live retesting, set this to 90 in the scratch config.
+timeout_seconds = 30.0
+
+[memory]
+# Off uses packaged synthetic notes. On requires an explicit root.
+# /note and /recall also require [ask] enabled; /remember is a separate opt-in.
+enabled = false
+# Set a canonical absolute or ~/ directory path without a trailing slash.
+# root = "~/example-synthetic-notes"
+# Register up to 32 exact relative .md paths for /recall (31 when M5 is enabled).
+recall_paths = []
+write_enabled = false # Opt in to /remember and bounded entries/ recall; requires memory.enabled.
+# Example: recall_paths = ["Context.md", "conversation/Example.md"]

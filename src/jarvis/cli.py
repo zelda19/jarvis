@@ -4,25 +4,20 @@ import argparse
 import re
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
 from . import planner
 from .config import KIND_PATTERN, ConfigError, Settings, load_settings
+from .intent import REPORT_ALIASES, REPORT_LOOKUP as _SYSTEM_LOOKUP
 from .personality import addressed_summary, greeting
 from .speech import EVENT_PATTERN, Announcement, is_disabled, set_disabled, set_gaming, set_muted, speak
 from .voice import VoiceError
 
 
 _CHAT_COMMANDS = {
-    "status": ("show system status",),
-    "health": ("how healthy is my system",),
-    "briefing": ("give me a briefing",),
-    "battery": ("what's my battery percentage",),
-    "temperature": ("temp", "what's the cpu temperature"),
-    "memory": ("ram", "how much memory am i using"),
-    "storage": ("disk", "how much storage is free"),
-    "time": ("what time is it",),
+    **REPORT_ALIASES,
     "help": ("?",),
     "exit": ("quit",),
 }
@@ -31,7 +26,6 @@ _CHAT_LOOKUP = {
     for command, aliases in _CHAT_COMMANDS.items()
     for alias in (command, *aliases)
 }
-_SYSTEM_LOOKUP = {alias: intent for alias, intent in _CHAT_LOOKUP.items() if intent not in {"help", "exit"}}
 
 
 def _confirm_voice():
@@ -88,6 +82,137 @@ def _dispatch(command: str, settings: Settings) -> int:
     return 0
 
 
+def _chat_ask(question: str, settings: Settings, *, command: str = "/ask",
+              source: str | None = None, memory: bool = False) -> None:
+    if not settings.ask_enabled:
+        print("/ask is disabled. Set [ask] enabled = true to opt in.", flush=True)
+        return
+    if not question:
+        print("Usage: /ask <question>", flush=True)
+        return
+
+    from .ask import AskError, ask
+
+    try:
+        answer = ask(question, settings.ask_timeout_seconds, memory=memory)
+        if source is not None:
+            print(f"Source: {source}")
+        print("".join(char if char.isprintable() or char in "\n\t" else "\uFFFD"
+                      for char in answer), flush=True)
+    except AskError as exc:
+        print(f"jarvis: {command}: {exc}", file=sys.stderr)
+    except KeyboardInterrupt:
+        print(f"\njarvis: {command} cancelled", file=sys.stderr)
+
+
+def _confirm_note(fd: int) -> bool:
+    import os
+    import termios
+    import tty
+
+    previous = termios.tcgetattr(fd)
+    try:
+        tty.setcbreak(fd, termios.TCSAFLUSH)
+        return os.read(fd, 1) == b"Y"
+    finally:
+        termios.tcsetattr(fd, termios.TCSAFLUSH, previous)
+
+
+def _foreground_terminal():
+    import os
+
+    return sys.stdin.isatty() and sys.stdout.isatty() and os.tcgetpgrp(sys.stdin.fileno()) == os.getpgrp()
+
+
+def _chat_remember(text: str, settings: Settings) -> None:
+    import json
+
+    from .note import NoteError, prepare_entry, publish_entry
+
+    if not (settings.memory_enabled and settings.memory_write_enabled and settings.memory_root):
+        print("/remember is disabled. Enable [memory] and set write_enabled = true to opt in.", flush=True)
+        return
+    try:
+        if not _foreground_terminal():
+            raise NoteError("a foreground interactive terminal is required")
+        name, content = prepare_entry(text)
+        if is_disabled():
+            return
+        print(f"Destination: entries/{name}\nExact content (JSON string): {json.dumps(content)}\n"
+              "Press uppercase Y to save; any other key cancels.", flush=True)
+        if not _confirm_note(sys.stdin.fileno()) or is_disabled():
+            print("/remember cancelled.", flush=True)
+            return
+        publish_entry(settings.memory_root, name, content)
+        print(f"Saved: entries/{name}", flush=True)
+    except (NoteError, OSError) as exc:
+        print(f"jarvis: /remember: {exc}", file=sys.stderr)
+    except KeyboardInterrupt:
+        print("\njarvis: /remember interrupted; check the previewed destination before retrying", file=sys.stderr)
+
+
+def _chat_note(command: str, argument: str, settings: Settings) -> None:
+    import json
+
+    from .note import NoteError, select_snapshot
+
+    if not settings.ask_enabled:
+        print(f"{command} is disabled. Set [ask] enabled = true to opt in.", flush=True)
+        return
+    if not argument:
+        usage = "<exact relative path>" if command == "/note" else "<question>"
+        print(f"Usage: {command} {usage}", flush=True)
+        return
+    try:
+        if not _foreground_terminal():
+            raise NoteError("a foreground interactive terminal is required")
+        snapshot = select_snapshot(settings, argument, recall=command == "/recall")
+        question = input("Question: ") if command == "/note" else argument
+        path, message = snapshot.path, snapshot.message(question)
+        if is_disabled():
+            return
+        confirmation = "Press uppercase Y to send; any other key cancels."
+        print(f"Source: {path}\nExact message (JSON string): {json.dumps(message)}\n{confirmation}", flush=True)
+        if not _confirm_note(sys.stdin.fileno()):
+            print(f"{command} cancelled.", flush=True)
+            return
+        if not is_disabled():
+            _chat_ask(message, settings, command=command, source=path, memory=True)
+    except (NoteError, OSError) as exc:
+        print(f"jarvis: {command}: {exc}", file=sys.stderr)
+    except (KeyboardInterrupt, EOFError):
+        print(f"\njarvis: {command} cancelled", file=sys.stderr)
+
+
+def _route_report(line: str, settings: Settings) -> str | None:
+    from .ask import AskError, ask
+    from .intent import report_intent, report_prompt
+
+    if not _foreground_terminal():
+        print("Intent routing requires a foreground interactive terminal.", flush=True)
+        return None
+    try:
+        prompt = report_prompt(line)
+    except ValueError:
+        print("Unsupported input. Type help for accepted queries.", flush=True)
+        return None
+    try:
+        intent = report_intent(ask(prompt, settings.ask_timeout_seconds))
+    except AskError as exc:
+        print(f"jarvis: intent routing: {exc}", file=sys.stderr)
+        return None
+    if intent is None:
+        print("No supported report matched. Rephrase or type help.", flush=True)
+        return None
+    if is_disabled():
+        return None
+    print(f"Matched report: {intent}. Enter: run | Esc: cancel", flush=True)
+    if not _confirm_voice():
+        print("Report cancelled.", flush=True)
+        return None
+    return intent if not is_disabled() else None
+
+
 def _chat(settings: Settings) -> int:
     try:
         if is_disabled():
@@ -98,11 +223,27 @@ def _chat(settings: Settings) -> int:
             _speech(opening, settings)
         print("Type help for accepted queries or exit to leave.")
         while not is_disabled():
-            line = input("jarvis> ").strip().casefold()
+            line = input("jarvis> ").lstrip()
             if is_disabled():
                 break
             if not line:
                 continue
+            name, *argument = line.split(maxsplit=1)
+            name = name.casefold()
+            if name == "/ask":
+                _chat_ask(argument[0].rstrip() if argument else "", settings)
+                continue
+            if name == "/remember":
+                _chat_remember(line[len(name):].removeprefix(" "), settings)
+                continue
+            if name in ("/note", "/recall"):
+                value = argument[0] if argument else ""
+                if name == "/note" and settings.memory_enabled and argument:
+                    value = line[len(name):].removeprefix(" ")
+                _chat_note(name, value, settings)
+                continue
+            typed = line.rstrip()
+            line = typed.casefold()
             if line == "/voice":
                 from .voice_check import recognize
 
@@ -128,8 +269,28 @@ def _chat(settings: Settings) -> int:
                     print(f"  {name}: {', '.join(aliases)}")
                 if settings.vosk_python is not None:
                     print("  /voice: capture one USB voice request")
+                if settings.ask_enabled:
+                    print("  /ask <question>: ask the local model (text only)")
+                    source = "memory" if settings.memory_enabled else "synthetic"
+                    print(f"  /note <exact relative path>: preview and ask about one {source} note")
+                    print(f"  /recall <question>: select and preview one matching {source} note")
+                if settings.memory_write_enabled:
+                    print("  /remember <text>: preview and save one new Markdown entry")
+                if settings.routing_enabled:
+                    print("  Natural language: match a read-only report, then confirm with Enter")
             elif command is None:
-                print("Unsupported input. Type help for accepted queries.")
+                if settings.routing_enabled and not typed.startswith("/"):
+                    try:
+                        intent = _route_report(typed, settings)
+                    except KeyboardInterrupt:
+                        print("\nReport cancelled.", flush=True)
+                        continue
+                    if intent is not None:
+                        result = _dispatch(intent, replace(settings, voice_enabled=False))
+                        if result not in (0, 130):
+                            return result
+                else:
+                    print("Unsupported input. Type help for accepted queries.")
             else:
                 result = _dispatch(command, settings)
                 if result not in (0, 130):  # Speech cancellation is local to the reply.
@@ -160,7 +321,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("health", help="show system warnings and unavailable readings")
     commands.add_parser("briefing", help="show a short system briefing")
     commands.add_parser("chat", help="open a prompt for typed system queries")
-    commands.add_parser("tui", help="open the terminal control center")
+    terminal = commands.add_parser("tui", help="open the terminal control center")
+    terminal.add_argument("--flight-deck", action="store_true", help="open the Flight Deck dashboard")
     commands.add_parser("mic-check", help="run one bounded USB microphone diagnostic")
     voice_check = commands.add_parser("voice-check", help="recognize one USB utterance without running it")
     voice_check.add_argument("--model", type=Path, required=True, help="path to the extracted local Vosk model")
@@ -231,7 +393,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             from . import tui
 
-            tui.run(settings, args.config)
+            if args.flight_deck:
+                tui.run(settings, args.config, flight_deck=True)
+            else:
+                tui.run(settings, args.config)
         except (ImportError, OSError) as exc:
             print(f"jarvis: terminal control center unavailable: {exc}", file=sys.stderr)
             return 1

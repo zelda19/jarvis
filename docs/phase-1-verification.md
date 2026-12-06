@@ -1,7 +1,7 @@
 # v0.2 Phase 1 verification
 
 This is historical evidence. The user later confirmed the remaining fresh-shell
-status, health and explicit override checks; see the [Phase 1 closure](06-plan.md#v02-phase-1-simpler-cli-launcher).
+status, health and explicit override checks; see the [Phase 1 closure](plan/roadmap.md#v02-phase-1-simpler-cli-launcher).
 
 ## Offline startup baseline and comparison
 
@@ -147,7 +147,7 @@ metadata, and compares the installed module path, venv Piper, and `PATH`
 candidate. The `PATH` candidate alone is not proof of the route.
 
 ```fish
-set -l project /home/ame/Projects/jarvis
+set -l project "$PWD"  # Run from the checkout root.
 type -a jarvis piper pw-play espeak-ng
 "$HOME/.venv/bin/python" -I -B -c '
 import json, os, shutil, sys
@@ -184,7 +184,7 @@ alias; the trace uses the executable on `PATH`.
 # Fresh Fish shell:
 strace -f -e trace=execve,execveat -- (command -s jarvis) briefing
 # Activated Fish shell:
-strace -f -e trace=execve,execveat -- (command -s jarvis) --config /home/ame/Projects/jarvis/voice.toml briefing
+strace -f -e trace=execve,execveat -- (command -s jarvis) --config "$PWD/voice.toml" briefing
 ```
 
 Compare successful `execve` paths and child exit statuses for `piper`,

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jarvis"
-version = "0.2.0"
+version = "0.3.0"
 description = "Local system reports and briefings"
 requires-python = ">=3.11"
 dependencies = ["psutil", "rich"]
@@ -14,3 +14,10 @@ jarvis = "jarvis.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+jarvis = [
+    "note_fixtures/Context.md",
+    "note_fixtures/conversation/Example.md",
+    "note_fixtures/journal/Example.md",
+]

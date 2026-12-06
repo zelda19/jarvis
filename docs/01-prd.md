@@ -40,11 +40,38 @@ The primary user is the operator of an Arch Linux laptop with a Ryzen 5 3500U, V
 - Allow a read-only logind check without opting in or enabling a trigger.
 
 ## v0.2 Phase 5: Interactive `jarvis chat`
-- Provide a foreground terminal prompt for a fixed set of local system queries: `status`, `health`, `briefing`, `battery`, `temperature`, `memory`, `storage`, and `time`. Accept only those queries, `help`, `exit`, and fixed aliases. `help` lists accepted inputs; reject unsupported input clearly without dispatch.
+- Provide a foreground terminal prompt for a fixed set of local system queries: `status`, `health`, `briefing`, `battery`, `temperature`, `memory`, `storage`, and `time`. Deterministic dispatch accepts only those queries, `help`, `exit`, and fixed aliases. `help` lists accepted inputs; reject unsupported input clearly without dispatch. The separately approved typed `/ask` path is described below.
 - Show and flush replies as text first, with existing opt-in local speech. Leave cleanly on `exit`, EOF, or Ctrl+C at the prompt. Ctrl+C during speech cancels that reply without fallback and returns to the prompt.
 - Each enabled chat prints and flushes one greeting before optional speech: “Good morning/afternoon/evening, sir. How may I assist you?” Use local time with boundaries at 12:00 and 18:00. The preferred address defaults to `sir`; use it once in a spoken report summary without altering factual report text.
 - The default-enabled `enable`/`disable`/`state` master switch persists independently of configuration and other state. Disabled chat does not greet or dispatch; automatic announcements and scheduled briefings skip; manual reports remain text-only. Recheck open chat and each new speech stage. Disabling does not stop running playback, and enabling neither speaks nor replays missed announcements.
-- No saved transcript, shell evaluation, LLM, microphone input, or new dependencies, models, or services. Offline speech recognition, push-to-talk, and Phase 6 wake-word support are on indefinite hold, not completed. USB source identification remains [research only](offline-speech-assessment.md); it does not authorize capture or establish recognition compatibility. See the [Phase 5 roadmap](06-plan.md#v02-phase-5-interactive-jarvis-chat).
+- The original Phase 5 scope excludes saved transcripts, shell evaluation, LLMs, microphone input, and new dependencies, models, or services. Separately approved typed `/ask`, `/note`, and `/recall` requests are exceptions; deterministic commands remain unchanged. See the [Phase 5 roadmap](plan/roadmap.md#v02-phase-5-interactive-jarvis-chat) and [M4 record](plan/milestones.md#memory-root-m4-approved).
+
+## Typed `/ask` M1
+- An explicit opt-in typed `/ask` request uses a manually managed local service at `127.0.0.1:8080`. Preserve the request's casing; bound request and response sizes and use a configurable timeout.
+- Requests are stateless, with no memory. Existing deterministic commands remain unaffected. Typed `/recall` is separately approved below; ICM is provisional.
+
+## Typed `/note` M2
+- M2 approved an exception to the no-memory exclusion for explicit typed `/note` using synthetic project-local Markdown fixtures. Require an explicit canonical relative path, an exact safe preview, and fresh keyboard authorization before using the selected content. M4 separately approves an optional root below.
+- Return a source-labeled text response. Enforce the existing combined context budget and boundary; reject ambiguous paths, traversal, and symlink escapes. No actions, persistence, or new dependencies. Stateless `/ask` and monitoring remain unchanged.
+
+## Typed `/recall` M3
+- An explicit typed question selects at most one of the three packaged synthetic fixtures without a filename. Use deterministic distinct casefolded non-stopword whole-token matches against note content; ties ask for refinement and no match makes no submission.
+- Reuse the exact snapshot preview, fresh keyboard authorization, source-labeled text, statelessness, and 4096-byte UTF-8 combined message limit without truncation. No real vault, writes, index, vector database, dependencies, or agent actions.
+
+## Memory root M4
+
+M4 is read-only; [M5](plan/milestones.md#m5-persistent-markdown-remember-complete)
+adds separately opted-in, explicitly confirmed creation of new entries only.
+- Approve implementation and synthetic verification only for a disabled-by-default optional memory root. Explicit `/note` and on-demand `/recall` use a read-only root when enabled; recall uses at most 32 exact registered relative Markdown paths. Disabled mode retains synthetic fixtures. No scanning, mixing, or fallback.
+- Allow up to 8192 bytes per note and per composed memory message. After keyboard confirmation, require an exact rendered prompt count that leaves 256 output tokens in the 4096-token context.
+- Preserve the existing preview, fresh keyboard authorization, source label, and stateless `/ask`. Enforce the [M4 boundaries and budgets](plan/milestones.md#memory-root-m4-approved). Real-root inspection requires separate narrow authorization.
+
+## Natural language monitoring M6
+
+Opt-in foreground chat can classify unmatched non-slash input into one
+read-only monitoring intent using the local model. Validate against the
+fixed allowlist and confirm before dispatch. Exact legacy commands and
+explicit slash commands keep their existing behavior.
 
 ## Terminal control center
 - `jarvis tui` is a foreground keyboard interface for existing master, mute,
@@ -89,7 +116,7 @@ chat, controls, and briefing behavior remain intact.
    system briefings keep their existing behavior.
 
 Planning stays local and offline: no LLM, external APIs, new dependencies,
-polling, scores, or streaks. See the [proposed phases](06-plan.md#v03--proposed-personal-planning).
+polling, scores, or streaks. See the [proposed phases](plan/roadmap.md#v03--proposed-personal-planning).
 
 ## USB speech input: standalone diagnostics
 

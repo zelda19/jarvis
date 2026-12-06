@@ -6,10 +6,25 @@ Use a standalone report, type queries in `jarvis chat`, or open the keyboard
 control center with `jarvis tui`. All three can optionally speak a short
 summary offline. Morning and evening briefings are opt-in.
 
-**v0.2:** [Changelog](CHANGELOG.md) · [GitHub release checklist](docs/v0.2-release.md)
-· [Roadmap and verification](docs/06-plan.md#v02-release-status)
+**v0.3.0 (unpublished) · Maintenance mode:** Improvements are driven by daily use.
+[Draft release notes](CHANGELOG.md#v030-unreleased) ·
+[Accepted verification and measurements](docs/06-plan.md#release-stabilization-complete)
 
-## Install the launcher in Fish
+## Install from the checkout in Fish
+
+Use Python 3.11 or newer on Linux. For a fresh checkout, create a project-local
+virtual environment and install Jarvis and its two runtime dependencies:
+
+```fish
+python -m venv .venv
+and ./.venv/bin/python -m pip install .
+and ./.venv/bin/jarvis --config config.example.toml status
+```
+
+You can run `./.venv/bin/jarvis` directly or set up the optional launcher
+below. Monitoring does not require a model, microphone, or voice runtime.
+
+### Optional launcher
 
 From the project root, use the Python in the venv where Jarvis is already
 installed. For the verified `~/.venv` installation:
@@ -50,6 +65,7 @@ verify the installed entry point still works and inspect the old link first.
 | `jarvis briefing` | A system-only greeting, local time, warnings, and system readings. |
 | `jarvis chat` | A foreground keyboard prompt for the three reports, focused readings, and local time. |
 | `jarvis tui` | Foreground controls, configured briefing times, and all eight system reports with optional speech. |
+| `jarvis tui --flight-deck` | Fullscreen dashboard with on-demand monitoring, inline model requests, and opt-in memory. |
 | `jarvis mic-check` | User-run USB earphone capture diagnostic; no recognition or playback. |
 | `jarvis plan` | Personal goals, weekly targets, and dated progress; use `jarvis plan --help` for actions. |
 | `jarvis disable` / `jarvis enable` / `jarvis state` | Quietly block or restore chat and new speech; `state` prints `enabled` or `disabled`. |
@@ -195,11 +211,302 @@ At `jarvis>`, type `help` (or `?`) to list every accepted input. For example:
 | `storage` / `disk` | `how much storage is free` |
 | `time` | `what time is it` |
 
-Enter one whole line at a time. Case and surrounding whitespace do not
+For these deterministic queries, enter one whole line at a time. Case and surrounding whitespace do not
 matter; internal spacing and punctuation must match the listed input. Blank
 lines are ignored. Unsupported or compound lines get a hint, not a report
 or speech. Jarvis does not save a transcript. Unavailable readings stay
 unavailable; `time` reads the local clock without collecting metrics.
+
+### Optional typed `/ask`
+
+In chat, `/ask <question>` sends one typed question to a manually managed
+local model service at `127.0.0.1:8080`. It is off by default. Opt in with
+`[ask] enabled = true`; optional `timeout_seconds` defaults to `30.0` and
+must be a number greater than zero and at most 300. It bounds the HTTP exchange
+as well as socket I/O. The deadline assumes foreground Linux execution with
+`SIGALRM` unblocked; an already active process alarm makes the request fail
+without starting it. Jarvis does not start the service or download a model.
+
+The question retains its casing after surrounding whitespace is trimmed.
+Each request contains only that question, not chat history. Questions are
+limited to 4096 UTF-8 bytes, generation to 256 tokens, and response bodies to
+64 KiB. Replies are text-only. Jarvis saves no transcript; the service's
+logging is the user's responsibility. Normal deterministic queries remain
+separate. Errors return to the chat prompt.
+Jarvis requests `enable_thinking = false` in the server's chat template
+options; whether the server applies it must be checked separately. If the
+server returns reasoning without a final answer, Jarvis reports a diagnostic
+instead of displaying that reasoning.
+
+### Local model setup
+
+Install `llama-server` separately and supply a compatible local GGUF. In Fish:
+
+```fish
+read -P 'Local GGUF path: ' model
+llama-server --model "$model" --host 127.0.0.1 --port 8080 --ctx-size 4096 --parallel 1
+```
+
+Qwen3 4B Instruct passed M4 core acceptance. Keep the server on loopback.
+In a separate terminal, use a scratch TOML with `[ask]` and `enabled = true`
+to try chat or Flight Deck. Add `routing_enabled = true` under `[ask]` only
+if you want unmatched typed questions sent to the model. Memory and writing
+are separate opt-ins; use synthetic notes for acceptance.
+
+### Manual `/ask` checks
+
+The user confirmed the M1 functional pass; see the [plan record](docs/plan/milestones.md#correction-2-final-answers).
+The template comparison and matched performance measurements remain separate.
+
+Use a launcher running this checkout and a manually managed compatible service.
+Do not change your existing config or service to run these checks. In Fish
+from the checkout, create a new scratch directory and two no-clobber configs:
+
+```fish
+set -l ask_scratch (mktemp -d "$PWD/tests/manual-ask.XXXXXX")
+if test -n "$ask_scratch"
+    printf '[ask]\nenabled = false\n' >? "$ask_scratch/off.toml"
+    and printf '[ask]\nenabled = true\ntimeout_seconds = 30.0\n' >? "$ask_scratch/on.toml"
+end
+```
+
+If creation fails, stop; do not overwrite a file. Keep the scratch directory
+for inspection. Use the same Fish session for these steps:
+
+1. Run `jarvis --config "$ask_scratch/off.toml" chat`. Enter `/ask Hello`
+   and expect a disabled message, then enter `time` and expect the usual
+   deterministic reply. Exit chat.
+2. If the service is available, run `jarvis --config "$ask_scratch/on.toml" chat`.
+   Enter `/ask Repeat MiXeD Case exactly` and check for a text reply. Send a
+   second, unrelated `/ask` question, then `time`; the latter should still
+   use the deterministic path. Model output alone cannot prove casing or absence
+   of history in the request; those are covered by offline fixtures.
+3. When the service is already unavailable, repeat with the enabled config:
+   `/ask Hello` should report a connection failure and return to the prompt;
+   `time` should still work. Do not stop a running service for this check.
+
+For the template check, first confirm that the manually managed server is build
+`b12359-b1b770d90d`. With that server already running, use this Fish-compatible
+check. It sends a synthetic prompt twice to `/apply-template` and prints only
+whether the returned templates differ, not their contents:
+
+```fish
+python3 -c '
+import json, urllib.request
+try:
+    rendered = []
+    for enabled in (True, False):
+        body = json.dumps({"messages": [{"role": "user", "content": "Synthetic test"}],
+                           "chat_template_kwargs": {"enable_thinking": enabled}}).encode()
+        request = urllib.request.Request("http://127.0.0.1:8080/apply-template",
+                                         data=body, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            rendered.append(json.load(response)["prompt"])
+    if not all(isinstance(item, str) and item for item in rendered):
+        print("Inconclusive: missing rendered template")
+    elif rendered[0] == rendered[1]:
+        print("Inconclusive: templates identical")
+    else:
+        print("Templates differ")
+except Exception:
+    print("Inconclusive: endpoint unsupported or request failed")
+'
+```
+
+Different templates show a change, not that inference will produce a final
+answer. Identical templates or an unsupported endpoint are inconclusive. In
+the enabled scratch chat, repeat the three earlier identifier, arithmetic, and
+`READY` prompts **without** `/no_think` and report the results. The exact
+earlier prompt wording is not recorded here; use the same wording from your
+session. Do not change the running service for this check.
+
+These instructions do not establish independent template-render proof or
+performance results. Avoid sensitive prompts: upstream logging depends on
+the service's configuration.
+
+### Synthetic `/note` checks
+
+With memory disabled (the default), `/note` uses packaged synthetic fixtures
+under `src/jarvis/note_fixtures/`. It requires `[ask] enabled = true`, a foreground interactive
+terminal, and the manually managed local service. Use the no-clobber scratch
+config from the `/ask` checks; do not edit your existing config or fixtures.
+
+1. In `jarvis --config "$ask_scratch/on.toml" chat`, enter
+   `/note conversation/Example.md`. At `Question:`, ask about the flag.
+   Inspect the exact JSON-escaped message preview, including its source and
+   question. Press a key other than uppercase `Y` to cancel; no request should
+   be sent.
+2. Repeat and press a fresh uppercase `Y` only after the preview appears.
+   Queued input is discarded. Expect a text reply labeled
+   `Source: conversation/Example.md`. Repeat with `journal/Example.md`;
+   its preview identifies a different fixture. `Context.md` is also available.
+3. Try `/note Example.md` and `/note ../Context.md`; both should be rejected
+   without submission. The same filename in different directories is not
+   selected by basename. Use only the explicit fixture paths above.
+4. In the same session, try a normal `/ask` and a deterministic query such
+   as `time`. Check that normal server monitoring remains available using
+   your existing method. Report observations without sending sensitive data.
+
+The complete source, question, and note message is limited to 8192 UTF-8
+bytes. Each request requires a new confirmation. The user's live acceptance
+is recorded in the [M2 plan](docs/plan/milestones.md#m2-live-acceptance).
+
+### Synthetic `/recall` checks
+
+With the same scratch config and foreground chat, `/recall <question>` selects
+from the three synthetic fixtures when memory is disabled. It counts distinct casefolded
+non-stopword whole-token matches; repeated words do not add weight. A tie
+asks for refinement and no match makes no request. The selected note uses
+the same exact preview, fresh uppercase `Y`, 8192-byte complete-message limit,
+and source-labeled text reply as `/note`.
+
+1. Enter `/recall What did Rin suggest?`; check for
+   `Source: conversation/Example.md` and inspect the JSON-escaped preview.
+   Cancel with a key other than `Y`; no reply should be sent.
+2. Repeat and press a fresh uppercase `Y` after the preview. Check the
+   source-labeled reply. Enter `/recall What happened at rehearsal?` and
+   check for `Source: journal/Example.md` before confirming.
+3. Try `/recall Rin Rin RIN rehearsal` and `/recall flag`; each should ask
+   for refinement without a preview or submission. Try `/recall Koala`;
+   it should report no matching synthetic note without submission.
+4. Send a plain `/ask` question. It remains a separate stateless request,
+   without the selected note or previous conversation.
+
+The user confirmed these live checks passed; no additional transcripts or
+timings were supplied. Offline fixtures use fake transport.
+
+### Optional memory root (M4)
+
+Memory is disabled by default. When enabled, `/note` reads an exact relative
+Markdown path under the configured root, and `/recall` reads only its registered
+paths. `/note` is not restricted to the recall list. There is no directory scan,
+fixture mixing, or fallback on failure. Startup and plain `/ask` do not read
+memory notes. Both note commands still require `[ask] enabled = true` and a
+foreground interactive terminal.
+
+The following is a config example, not authorization to access the path:
+
+```toml
+[ask]
+enabled = true
+timeout_seconds = 90  # Live retest only. The default is 30 seconds.
+
+[memory]
+enabled = true
+root = "~/example-synthetic-notes"
+recall_paths = []
+```
+
+Replace the empty list with 1–32 explicitly authorized, unique, exact relative
+`.md` paths for `/recall`; these names are not verified here. An empty list
+allows `/note` but `/recall` reports that paths are required. Paths can contain
+spaces and Unicode, but must be canonical: no absolute paths, `.` or `..`
+components, backslashes, or leading/trailing whitespace in components.
+Symlinks, nonregular files, and multiply linked files are rejected. Each note
+and the complete message are limited to 8192 UTF-8 bytes; at most 128 KiB of
+candidate contents is read per recall. An unsafe or oversized candidate fails
+the request rather than allowing a partial ranking.
+
+After a fresh uppercase `Y`, Jarvis asks the local server to render and tokenize
+the confirmed message with thinking disabled. Generation requires a verified count
+of at most 3840 prompt tokens, leaving 256 output tokens in the 4096-token context.
+Plain `/ask` keeps its separate 4096-byte input limit.
+
+The application reads a note before showing the exact JSON-escaped message.
+Fresh uppercase `Y` authorizes **sending that snapshot**, not reading it.
+Do not use a real root until separate prior authorization covers every path
+to be read, including all recall candidates. After that authorization, the user
+can run live `/note`, `/recall`, cancellation, and plain `/ask` checks with a
+scratch config; do not change an existing config. The preferred future live
+model is Qwen3 4B Instruct 2507 Q4_K_M; Qwen3 1.7B remains a compatibility
+target. Neither is hardcoded. The user accepted M4 core functionality with
+Qwen3 4B Instruct; see the [live results and known limitations](docs/plan/milestones.md#m4-live-acceptance-and-correction).
+
+### Remember (M5)
+
+Set `write_enabled = true` under `[memory]` in a scratch configuration with
+`enabled = true` and a dedicated **synthetic** root containing an existing
+`entries/` directory. `/remember <text>` previews a generated filename and the
+exact JSON-escaped UTF-8 content (including its final newline). Fresh uppercase
+`Y` creates one new file with owner-only permissions; no existing note is
+edited. The 8192-byte file limit includes the newline. Saving makes no model
+request. Linux atomic publication requires a filesystem supporting `O_TMPFILE`
+and accessible `/proc/self/fd`; there is no overwrite fallback.
+
+With this opt-in, `/recall` keeps all registered paths (up to 31) and fills
+remaining slots with newest generated names from `entries/`. It inspects at
+most 256 names plus one overflow check, never descends into subdirectories,
+and rejects oversized directories rather than ranking a partial scan.
+Older entries outside the 32-candidate window remain available by exact
+`/note` path. The existing 128 KiB aggregate, 8192-byte composed message,
+and 3840-token prompt limits still apply. Without the write opt-in, M4
+recall remains registered-path only.
+
+**User-operated live acceptance (passed):**
+
+1. Use a scratch root, a precreated `entries/`, and a synthetic existing note
+   outside it. With write opt-in off, verify `/remember` cannot write.
+2. Enable writing and run `/remember Saffron café rehearsal`. Check the
+   destination and the exact preview, cancel with `n`, and verify no file.
+3. Repeat and confirm with fresh uppercase `Y`. Check exactly one new file
+   contains the previewed text and newline, permissions are owner-only, and
+   the existing note is unchanged. Save different text and verify it gets
+   a distinct filename.
+4. With the local model active and `[ask] enabled = true`, use a unique
+   keyword from one entry to verify `/recall` finds it without registration.
+   Verify the source and confirm as usual; check that `/ask` and `time` still work.
+5. In a separate synthetic root, make `entries/` a symlink and confirm
+   `/remember` fails without creating anything at the target.
+
+### Flight Deck
+
+Run `jarvis --config PATH tui --flight-deck` with a scratch config. The
+classic `jarvis tui` remains available, including its Planning and Voice
+tools. Start with synthetic memory fixtures only.
+
+1. Press `R` on Home to collect one system snapshot. Open System with `4`
+   and check the timestamp and readings. Resize across the wide, medium,
+   and compact layouts. Use Tab or the numbered shortcuts to switch views.
+2. Open Chat with `2`, press Enter to compose, and submit `/ask What is
+   2 + 2?`. While it waits, resize or switch views; Esc cancels locally.
+   Send again and verify the reply. Server-side generation may outlive
+   local cancellation.
+3. With routing enabled, submit a paraphrased report question. Inspect the
+   matched label, cancel once, then repeat and confirm with Enter. Try an
+   exact command such as `time` and verify it bypasses inference.
+4. With an authorized synthetic root, open Memory (`3`), press `R` to list
+   paths, `F` to filter, and Enter to view. Browsing must not submit a model
+   request. In Chat, verify `/note` and `/recall` preview the exact message
+   and require a fresh uppercase `Y`. With write opt-in, verify `/remember`
+   cancels without writing and creates only one new entry when confirmed.
+5. Press `Q` outside input and check that the terminal returns to normal.
+
+For visual acceptance, compare Home and Chat to the
+[approved frames](prototypes/flight-deck-final.md) at 96×26, 72×22, and
+40×12. Check the bracketed active view and five-cell meters in color and
+monochrome, then resize while composing. Verified zero has an empty meter;
+unavailable readings have no meter.
+
+### Natural language monitoring (M6)
+
+In a scratch config with memory disabled, set `enabled = true` and
+`routing_enabled = true` under `[ask]`. With the local model running,
+start `jarvis --config PATH chat` in a foreground terminal. Routing is
+off by default. When enabled, unmatched non-slash input goes to the local
+model. Matched reports are text-only and require Enter.
+
+Live acceptance:
+
+1. Type `Could you check how much battery charge I have left?`. Expect
+   `Matched report: battery` and no report until Enter. Confirm and check
+   the battery report. Repeat with Esc and expect no report.
+2. Type `Write a note for me` and an unrelated or ambiguous request.
+   Expect no supported match and no action. `/unknown` must bypass routing.
+3. With the model unavailable, type `battery`, `RAM`, and `time`. Expect
+   immediate reports. A paraphrased question should fail without dispatch
+   and leave chat usable.
+4. With the model restored, verify ordinary `/ask` separately. If you
+   repeat memory checks, use synthetic fixtures only.
 
 Enter `exit` or `quit`, press Ctrl+D (EOF), or press Ctrl+C at the prompt to
 leave. During speech, Ctrl+C stops the reply without falling back and
@@ -248,11 +555,19 @@ play anything, or replay a missed briefing. The default is enabled.
 ## Configuration and optional voice
 
 `--config PATH` goes **before** the command and overrides the XDG config. From
-the project root, to use the existing voice-enabled `voice.toml` explicitly:
+the project root, to use your own voice-enabled `voice.toml` explicitly
+(the file and model are not bundled):
 
 ```fish
 jarvis --config voice.toml briefing
 ```
+
+For a new local voice configuration, start with `config.example.toml` and
+enable `[voice]` with your locally supplied Piper model path. The manual
+checks below assume you saved that configuration locally as `voice.toml`.
+
+Third-party runtimes and models are installed separately. See
+[third-party attribution and license status](docs/third-party.md).
 
 Without `--config`, Jarvis looks for `$XDG_CONFIG_HOME/jarvis/config.toml`, or
 `~/.config/jarvis/config.toml` if `XDG_CONFIG_HOME` is unset or empty. Launcher
@@ -272,7 +587,7 @@ collision and leaves the config unchanged. Keep or edit an existing config
 yourself; [`config.example.toml`](config.example.toml) is a silent example.
 
 The optional `piper_model` is resolved relative to the TOML file's directory
-unless it's absolute. The existing `voice.toml` still uses a relative path.
+unless it's absolute.
 A missing selected config uses defaults (speech off), even if you passed an
 explicit path. Invalid configuration names the file and exits with code 2
 before producing a report.
@@ -624,7 +939,7 @@ voice-enabled XDG config and working local audio, the first prints before one
 audible summary; the explicit example stays silent, proving the override.
 With no XDG config, both should be silent; that checks the defaults but not
 a distinguishable override. The user confirmed the fresh-shell checks,
-including the explicit override; see the [Phase 1 record](docs/06-plan.md#v02-phase-1-simpler-cli-launcher).
+including the explicit override; see the [Phase 1 record](docs/plan/roadmap.md#v02-phase-1-simpler-cli-launcher).
 
 ### Original v0.1 manual check
 
@@ -641,33 +956,12 @@ end
 With `voice.toml`, confirm the full terminal report appears before one short,
 command-specific summary is heard. With `config.example.toml`, confirm the
 full report appears with no speech. See the
-[Phase 4 verification record](docs/06-plan.md#phase-4-verification-record)
+[Phase 4 verification record](docs/plan/roadmap.md#phase-4-verification-record)
 for the evidence already recorded.
 
 ---
 
-# Project Template
-
-Reusable docs structure for new projects. Existing repos keep their own conventions.
-
-## Start a new project
-
-1. Click **Use this template → Create a new repository**
-   (or: `gh repo create my-app --template zelda19/project-template --private --clone`).
-2. Describe the project to your agent.
-3. Ask it to interview you and fill the relevant docs (prompt below).
-4. Review the docs yourself before approving implementation.
-5. Implement one verified phase at a time, in a fresh session per phase.
-
-## Reusable prompt
-
-```
-Read AGENTS.md and docs/. Ask me about missing requirements, then propose
-updates to the relevant documents. Mark unknowns explicitly. Wait for
-approval before implementing.
-```
-
-## Docs
+## Project documentation
 
 | File | Purpose |
 |---|---|
@@ -676,7 +970,4 @@ approval before implementing.
 | `docs/03-design.md` | Screens, components, visual rules |
 | `docs/04-appflow.md` | User journeys and navigation |
 | `docs/05-schema.md` | Data models and API contracts |
-| `docs/06-plan.md` | Phased checklist with verification |
-
-Keep sections short. Write `Not applicable` instead of inventing content (e.g. no database needed).
-Update docs alongside code, since stale docs mislead the agent.
+| [Plan index](docs/06-plan.md) | Current release gate, completed work, and historical records |

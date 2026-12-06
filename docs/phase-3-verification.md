@@ -2,7 +2,7 @@
 
 ## Initial offline run — failed
 
-From `/home/ame/Projects/jarvis`, command actually run:
+From the JARVIS checkout root, command actually run:
 
 ```sh
 python -I -S -B tests/phase3_fixture.py tests && python -I -S -B tests/phase3_fixture.py measure
@@ -218,9 +218,9 @@ use it in the morning; no live pass is claimed. The graphical login greeting
 remains withdrawn, not passed.
 
 The live missed-slot-after-resume reliability check remains open under
-[Phase 7](06-plan.md#v02-phase-7-performance-and-reliability). It has not passed
+[Phase 7](plan/roadmap.md#v02-phase-7-performance-and-reliability). It has not passed
 live verification and is not a Phase 3 gate. Phase 4 was later withdrawn, not
-completed. [Phase 5 interactive `jarvis chat`](06-plan.md#v02-phase-5-interactive-jarvis-chat)
+completed. [Phase 5 interactive `jarvis chat`](plan/roadmap.md#v02-phase-5-interactive-jarvis-chat)
 is the next development milestone, as a proposal only.
 
 ## Changed paths

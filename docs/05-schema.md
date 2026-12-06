@@ -53,12 +53,57 @@
   `slot:YYYYMMDD:evening` for timer and nearby login attempts, or
   `login:<boot-id>:<login-monotonic-ns>` for standalone login. These opaque
   deduplication keys are state only, never printed by the scheduled runner.
-- `jarvis [--config PATH] chat` accepts one allowlisted input per line after
+- `jarvis [--config PATH] chat` accepts one deterministic allowlisted input per line after
   trimming surrounding whitespace and case folding. `help` lists the exact
   commands and aliases. `exit`, `quit`, and EOF exit 0; Ctrl+C at the prompt
   exits 130. Ctrl+C during speech cancels only that reply, without fallback.
   Disabled chat exits 0 with a diagnostic and no greeting or query. No
    transcript is saved.
+- `[ask]` permits only boolean `enabled` (default `false`) and numeric
+  `timeout_seconds` (default `30.0`, greater than 0 and at most 300).
+  The timeout bounds the HTTP exchange and socket I/O. It assumes foreground
+  Linux execution with `SIGALRM` unblocked; an active process alarm is refused.
+  See [`ask.py`](../src/jarvis/ask.py).
+  Opted-in `/ask <question>` preserves question casing after surrounding
+  whitespace is trimmed. The question is limited to 4096 UTF-8 bytes.
+  Each request is a stateless `POST` to
+  `http://127.0.0.1:8080/v1/chat/completions` with one user message,
+  `max_tokens` 256, `stream` false, `cache_prompt` false, and
+  `chat_template_kwargs.enable_thinking` false. The option requests a template
+  behavior; server support is not established by HTTP success alone. A
+  reasoning-only reply produces a diagnostic rather than displaying reasoning.
+  Accept at most
+  64 KiB of response body, reading one extra byte to detect overflow; errors return to chat. Jarvis saves no transcript;
+  upstream service logging is outside its control.
+- `/note <exact relative path>` shares `[ask]` opt-in and requires a foreground
+  interactive terminal. With memory disabled, its root is `src/jarvis/note_fixtures/`; available
+  synthetic fixtures are `Context.md`, `conversation/Example.md`, and
+  `journal/Example.md`. A composed message includes the source, question,
+  and untrusted note and is limited to 8192 UTF-8 bytes. The exact message is
+  previewed as a JSON string; queued input is discarded before one fresh
+  uppercase `Y` authorizes submission. Any other key cancels. After confirmation the server renders and tokenizes the message.
+  Generation requires at most 3840 prompt tokens to reserve 256 tokens for output. Successful
+  text replies are labeled with the application-supplied source path.
+  Paths must be exact relative Markdown paths; unsafe links, traversal,
+  nonregular or multiply linked files, and unavailable fixtures are rejected.
+- `/recall <question>` shares `[ask]` opt-in and the foreground terminal,
+  preview, fresh confirmation, source label, and 8192-byte complete-message
+  limit. With memory disabled it reads only the three fixtures above via the safe reader; an
+  unavailable or unsafe candidate fails the request. Scores count distinct
+  casefolded non-stopword whole-token overlaps with note content. A unique
+  positive leader is selected; ties and no matches do not submit. Later
+  `/ask` requests contain no recall history.
+- `[memory]` allows only boolean `enabled` (default `false`), `root`, and
+  `recall_paths`. Enabled mode requires a canonical absolute or `~/` root;
+  the list defaults to empty and accepts at most 32 unique canonical relative
+  Markdown paths. Enabled `/note` can read an exact root-relative path outside
+  that list; enabled `/recall` requires 1–32 registered paths. No root access
+  occurs during config loading or startup, and `/ask` does not read notes.
+  There is no scan, mixing, or fallback. Confined reads reject symlinks,
+  nonregular and multiply linked files, unsafe or changed files, and files
+  over 8192 bytes. A recall reads at most 128 KiB of candidate contents and
+  fails if any candidate is unsafe or oversized. Preview occurs after reading;
+  fresh `Y` authorizes sending the snapshot, not the read.
 - `jarvis mic-check` performs one explicit capture diagnostic and bypasses
   TOML. Master disable and mute block it. Success reports duration, RMS and
   cleanup (exit 0); unavailable/changed route, timeout or capture error exits

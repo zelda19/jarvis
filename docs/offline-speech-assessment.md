@@ -170,7 +170,7 @@ of synthetic silence in one measurement: 845.8 ms including model load and
 test. The [live command](../README.md#usb-microphone-diagnostic) is user-run.
 
 Stage 2 subsequently passed all 11 user-run restricted-grammar trials.
-See the [plan's live timing and rejection record](06-plan.md#usb-speech-input-stage-2-compatibility-preflight).
+See the [plan's live timing and rejection record](plan/roadmap.md#usb-speech-input-stage-2-compatibility-preflight).
 
 [vosk-json]: https://pypi.org/pypi/vosk/0.3.45/json
 [cffi-json]: https://pypi.org/pypi/cffi/2.1.1/json

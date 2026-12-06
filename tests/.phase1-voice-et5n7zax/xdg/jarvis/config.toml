@@ -1,3 +1,0 @@
-[voice]
-enabled = true
-piper_model = "/home/ame/Projects/jarvis/models/voice/jarvis-medium.onnx"

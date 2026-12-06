@@ -3,10 +3,15 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+*.egg-info/
+/build/
+/dist/
 
 # Voice models
 models/voice/*.onnx
 models/voice/*.onnx.json
+*.gguf
+/voice.toml
 
 # Generated audio
 *.wav
@@ -27,6 +32,11 @@ token.json
 /tests/.phase3-manual.??????/
 /tests/manual-chat.??????/
 /tests/manual-speech.??????/
+/tests/manual-ask.??????/
+/tests/manual-note.??????/
+/tests/manual-recall.??????/
+/tests/.m2-wheel-*/
+/tests/.phase1-voice-*/
 
 # Isolated Vosk native smoke artifacts
 /.vosk-smoke.????????/

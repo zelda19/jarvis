@@ -92,7 +92,7 @@ See the [Phase 3 policy decision and evidence](phase-3-verification.md#approved-
 
 ## v0.2 Phase 5: Interactive `jarvis chat`
 
-Use exact whole-line lookup after whitespace trimming and case
+For deterministic queries, use exact whole-line lookup after whitespace trimming and case
 normalization so each accepted line dispatches one query and no line can chain
 queries. `help` uses the same allowlist as dispatch. Load the existing config
 once at startup; full and focused metric replies reuse one snapshot per query,
@@ -100,7 +100,8 @@ and `time` reads only the local clock. Print and flush the reply before any
 speech attempt. The manual speech path supplies the existing shared lock, mute,
 Piper playback and eSpeak NG fallback. Help, exit, blank and rejected input do
 not collect metrics or start audio. The program saves no transcript. Terminal
-input is never evaluated as shell or sent to an LLM.
+input is never evaluated as shell. The separately approved typed `/ask` M1 is
+the only exception to the original Phase 5 exclusion of LLM requests.
 
 The chat launch greeting uses the local clock before collecting any metrics.
 Use the existing speech path after flushing the greeting. Insert the configured
@@ -114,8 +115,77 @@ marker before accepting a chat query and before each new speech stage. This
 does not monitor or signal running tools. Enabling removes only the marker;
 there is no replay queue, and timer eligibility windows do not change.
 This uses the existing stack, without microphone input or new dependencies,
-models, or services. See the [roadmap](06-plan.md#v02-phase-5-interactive-jarvis-chat)
+models, or services. See the [roadmap](plan/roadmap.md#v02-phase-5-interactive-jarvis-chat)
 and the separate [historical speech assessment](offline-speech-assessment.md).
+
+## Typed `/ask` M1
+
+Explicit opt-in typed requests use a manually managed service at
+`127.0.0.1:8080`. Preserve input casing, bound request and response sizes, and
+use a configurable HTTP-exchange deadline. The foreground Linux implementation
+assumes `SIGALRM` is unblocked and refuses a request if a process alarm is
+already active; see [`ask.py`](../src/jarvis/ask.py). Requests are stateless, with no memory; existing
+deterministic commands remain unaffected. Typed `/recall` is separately
+approved below. ICM is provisional.
+See the [M1 record](plan/milestones.md#typed-ask-m1-approved).
+
+## Typed `/note` M2
+
+The approved no-memory exception applies to explicit typed `/note` using
+synthetic project-local Markdown fixtures, not a real vault. Require an explicit
+canonical relative path, exact safe preview, and fresh keyboard authorization
+before using selected content. Enforce the existing combined context budget
+and boundary; reject ambiguous paths, traversal, and symlink escapes. Return
+source-labeled text only. No actions, persistence, or new dependencies; leave
+stateless `/ask` and monitoring unchanged. See the [M2 record](plan/milestones.md#typed-note-m2-approved).
+
+## Typed `/recall` M3 (historical acceptance)
+
+For an explicit typed question without a filename, use the existing safe reader
+on only the three packaged synthetic fixtures; do not recursively discover
+files. Rank note content by distinct casefolded non-stopword whole-token
+matches. Select only a unique positive leader; ask for refinement on a tie
+and do not submit on no match. Reuse M2's exact snapshot preview, fresh `Y`,
+application-rendered source attribution, and statelessness. At M3 acceptance,
+the whole-message limit was 4096 UTF-8 bytes without truncation. M3 excluded
+real vaults, writes, indexing, vector databases, new dependencies, and agent
+actions. See the [M3 record](plan/milestones.md#typed-recall-m3-approved) for historical
+evidence and M4 below for current limits.
+
+## Memory root M4
+
+The approved implementation and synthetic verification scope adds a
+disabled-by-default `[memory]` root with at most 32 exact registered recall
+paths. Config loading and startup must not access the root. Enabled reads are
+read-only and confined; disabled mode retains fixtures, with no mixing or
+fallback. Preserve preview, fresh `Y`, source attribution, and stateless
+`/ask`. See the [M4 record](plan/milestones.md#memory-root-m4-approved) for path
+validation, byte budgets, and the separate real-root authorization gate.
+
+Current `/note` and `/recall` permit 8192 UTF-8 bytes per note and per
+composed message without truncation, including when memory is disabled and
+synthetic fixtures are used. Enabled memory-root recall also caps aggregate
+candidate contents at 128 KiB. Only after a fresh uppercase `Y`, render the
+chat template with thinking disabled and tokenize the rendered prompt on the
+local server. Abort if the count is unavailable or exceeds 3840 tokens.
+Reserve 256 tokens for generation in the 4096-token context. Plain `/ask`
+retains its separate 4096 UTF-8 byte limit and does not run this preflight.
+
+M5 stages a synced unnamed inode and publishes via a no-replace hard link
+relative to the opened `entries/` directory, then syncs that directory.
+Directory components are opened descriptor-relative without following links.
+Use a trusted directory that other users cannot move or populate; generated
+names are a discovery filter, not proof of authorship. See the
+[bounded recall contract](../README.md#remember-m5).
+
+## Natural language monitoring M6
+
+Routing reuses the bounded stateless loopback exchange and its timeout. It
+accepts only one exact lowercase label (ignoring surrounding whitespace):
+`status`, `health`, `briefing`, `battery`, `temperature`, `memory` (RAM),
+`storage`, or `time`. The response is not treated as arguments or displayed
+as model text. Only a validated label followed by fresh Enter can dispatch
+a text-only report; no memory or state-changing functions are exposed.
 
 ## v0.3 proposal: Planning architecture
 
