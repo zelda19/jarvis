@@ -6,7 +6,7 @@ or cloud account is required.
 
 ![JARVIS Flight Deck dashboard](assets/ui.png)
 
-**Version:** v0.3.0 (unpublished) · **Status:** Maintenance mode
+**Version:** v0.3.0 (unreleased) · **Status:** Maintenance mode
 
 [Release notes and benchmarks](CHANGELOG.md#v030-unreleased)
 
